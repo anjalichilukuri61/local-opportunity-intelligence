@@ -1,6 +1,6 @@
 const Opportunity = require("../models/opportunity");
 const User = require("../models/User");
-const Application = require("../models/Application");
+const Application = require("../models/application");
 const Bookmark = require("../models/Bookmark");
 
 // ── Create opportunity ────────────────────────────────────────
