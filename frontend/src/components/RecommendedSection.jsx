@@ -15,8 +15,9 @@ export default function RecommendedSection({ userLocation }) {
       try {
         const headers = { Authorization: `Bearer ${token}` };
 
+        const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
         // Always fetch profile
-        const profileRes = await axios.get("http://localhost:5000/api/auth/profile", { headers });
+        const profileRes = await axios.get(`${API_URL}/api/auth/profile`, { headers });
         setProfile(profileRes.data);
 
         // Build params — add 1000km radius if we have GPS coords
@@ -27,7 +28,7 @@ export default function RecommendedSection({ userLocation }) {
           params.radius = 1000; // 100km
         }
 
-        const recRes = await axios.get("http://localhost:5000/api/opportunities/recommended", {
+        const recRes = await axios.get(`${API_URL}/api/opportunities/recommended`, {
           headers,
           params,
         });
