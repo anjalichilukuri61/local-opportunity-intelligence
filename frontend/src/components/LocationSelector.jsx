@@ -13,6 +13,8 @@ export default function LocationSelector({
   value,
   onChange,
   onCoordsChange,
+  onDetect,          // called with the city name after a successful GPS lookup
+  gpsLabel = "📍 GPS",
   placeholder = "Search or select city...",
   autoGPS = false,   // ← if true, detect location on mount automatically
 }) {
@@ -76,6 +78,7 @@ export default function LocationSelector({
 
           setQuery(city);
           onChange(city);
+          if (data.address) onDetect?.(city);
         } catch {
           const label = `${lat.toFixed(3)}, ${lng.toFixed(3)}`;
           setQuery(label);
@@ -91,7 +94,7 @@ export default function LocationSelector({
         else if (err.code === 2) setGpsError("Location unavailable. Type your city.");
         else                     setGpsError("GPS timed out. Type your city.");
       },
-      { timeout: 10000, enableHighAccuracy: false }
+      { timeout: 15000, enableHighAccuracy: true, maximumAge: 0 }
     );
   };
 
@@ -145,7 +148,7 @@ export default function LocationSelector({
         />
 
         {query && !locating && (
-          <button onClick={handleClear} style={{
+          <button type="button" onClick={handleClear} style={{
             background: "none", border: "none",
             cursor: "pointer", padding: "0 6px", color: "#9ca3af",
           }}>
@@ -155,6 +158,7 @@ export default function LocationSelector({
 
         {/* GPS button */}
         <button
+          type="button"
           onClick={detectGPS}
           disabled={locating}
           title="Detect my location"
@@ -171,7 +175,7 @@ export default function LocationSelector({
             width: 14, height: 14,
             animation: locating ? "spin 1s linear infinite" : "none",
           }} />
-          {locating ? "Detecting..." : "📍 GPS"}
+          {locating ? "Detecting..." : gpsLabel}
         </button>
       </div>
 

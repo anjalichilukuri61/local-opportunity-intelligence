@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useApi } from '../hooks/useApi';
@@ -10,33 +10,46 @@ import {
 } from 'lucide-react';
 import bookmarkService from '../services/bookmarkService';
 import applicationService from '../services/applicationService';
-import { formatDate, isDeadlineNear, isDeadlinePassed } from '../utils/helpers';
+import { formatDate } from '../utils/helpers';
 
 const Dashboard = () => {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState('overview');
 
-  const { data: savedOpportunities,   loading: loadingSaved,        refetch: refetchSaved        } = useApi('/bookmarks');
+  const { data: bookmarks,            loading: loadingSaved,        refetch: refetchSaved        } = useApi('/bookmarks');
   const { data: myApplications,       loading: loadingApplications, refetch: refetchApplications } = useApi('/applications/my-applications');
-  const { data: trendingOpportunities,loading: loadingTrending                                   } = useApi('/opportunities/trending');
+  const { data: trendingOpportunities,loading: loadingTrending,     refetch: refetchTrending     } = useApi('/opportunities/trending');
   const { data: recommendedOpportunities, loading: loadingRecommended                            } = useApi('/opportunities/recommended');
 
-  const handleBookmarkChange    = () => refetchSaved();
-  const handleApplicationChange = () => refetchApplications();
+  // /bookmarks returns { _id, opportunity } records; the cards need the opportunity itself.
+  // Skip deleted posts and posts that were saved more than once.
+  const savedOpportunities = [...new Map(
+    (bookmarks || []).map((b) => b.opportunity).filter(Boolean).map((o) => [o._id, o])
+  ).values()];
 
-  const upcomingDeadlines = [
-    ...(savedOpportunities || []),
-    ...(myApplications?.map((a) => a.opportunity) || []),
-  ]
-    .filter((o) => o && isDeadlineNear(o.deadline) && !isDeadlinePassed(o.deadline))
-    .sort((a, b) => new Date(a.deadline) - new Date(b.deadline))
-    .slice(0, 5);
+  const { data: closingSoon, loading: loadingClosing, error: closingError, refetch: refetchClosing } =
+    useApi(`/opportunities/closing-soon?tzOffset=${new Date().getTimezoneOffset()}`);
+
+  const handleBookmarkChange    = () => { refetchSaved(); refetchTrending(); };
+  const handleApplicationChange = () => { refetchApplications(); refetchTrending(); };
+
+  // Reload when the calendar date changes while the page is left open
+  useEffect(() => {
+    let day = new Date().toDateString();
+    const timer = setInterval(() => {
+      if (new Date().toDateString() !== day) {
+        day = new Date().toDateString();
+        refetchClosing();
+      }
+    }, 60000);
+    return () => clearInterval(timer);
+  }, []);
 
   const stats = [
     { name: 'Saved',          value: savedOpportunities?.length    || 0, icon: Bookmark,   color: 'bg-blue-500',   tab: 'saved'        },
     { name: 'Applications',   value: myApplications?.length        || 0, icon: FileText,   color: 'bg-green-500',  tab: 'applications' },
     { name: 'Trending',       value: trendingOpportunities?.length || 0, icon: TrendingUp, color: 'bg-purple-500', tab: 'trending'     },
-    { name: 'Deadlines Soon', value: upcomingDeadlines.length,           icon: Bell,       color: 'bg-red-500',    tab: 'overview'     },
+    { name: 'Deadlines Soon', value: closingSoon?.length || 0,            icon: Bell,       color: 'bg-red-500',    tab: 'closing'      },
   ];
 
   // ── Get time-based greeting ────────────────────────────────
@@ -74,28 +87,6 @@ const Dashboard = () => {
           );
         })}
       </div>
-
-      {/* Upcoming Deadlines */}
-      {upcomingDeadlines.length > 0 && (
-        <div id="deadlines" className="card">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-              <Bell className="w-5 h-5 text-red-500" /> Upcoming Deadlines
-            </h3>
-          </div>
-          <div className="space-y-2">
-            {upcomingDeadlines.map((opp) => (
-              <div key={opp._id} className="flex items-center justify-between p-3 bg-red-50 rounded-lg">
-                <div>
-                  <p className="font-medium text-gray-900 text-sm">{opp.title}</p>
-                  <p className="text-xs text-gray-500">{opp.organization || opp.company}</p>
-                </div>
-                <p className="text-sm font-medium text-red-600">{formatDate(opp.deadline)}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Recommended */}
       <div>
@@ -216,11 +207,55 @@ const Dashboard = () => {
     </div>
   );
 
+  // ── Closing Soon Tab ───────────────────────────────────────
+  const renderClosing = () => (
+    <div id="deadlines" className="card">
+      <div className="mb-4">
+        <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+          <Bell className="w-5 h-5 text-red-500" /> Closing Soon
+        </h3>
+        <p className="text-sm text-gray-500">Deadlines from tomorrow to the next 7 days</p>
+      </div>
+      {loadingClosing && !closingSoon ? <LoadingSpinner /> :
+        closingError ? (
+          <p className="text-center py-6 text-sm text-red-600">Could not load closing opportunities.</p>
+        ) : closingSoon?.length > 0 ? (
+          <div className="space-y-2 max-h-96 overflow-y-auto">
+            {closingSoon.map((opp) => (
+              <div key={opp._id} className="flex items-center justify-between gap-4 p-3 bg-red-50 rounded-lg">
+                <div className="min-w-0">
+                  {opp.sourceUrl?.startsWith('http') ? (
+                    <a href={opp.sourceUrl} target="_blank" rel="noopener noreferrer"
+                      className="font-medium text-gray-900 text-sm hover:underline">{opp.title}</a>
+                  ) : (
+                    <p className="font-medium text-gray-900 text-sm">{opp.title}</p>
+                  )}
+                  <p className="text-xs text-gray-500">{opp.organization} · {opp.location}</p>
+                </div>
+                <div className="text-right flex-shrink-0">
+                  <p className="text-sm font-semibold text-red-600">
+                    {opp.daysLeft === 1 ? 'Expires Tomorrow' : `Expires in ${opp.daysLeft} Days`}
+                  </p>
+                  <p className="text-xs text-gray-500">{formatDate(opp.deadline)}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-center py-8">
+            <Calendar className="mx-auto h-10 w-10 text-gray-300 mb-3" />
+            <p className="text-gray-500 font-medium">Nothing is closing soon</p>
+            <p className="text-sm text-gray-400 mt-1">No opportunities have a deadline in the next 7 days</p>
+          </div>
+        )}
+    </div>
+  );
+
   // ── Trending Tab ───────────────────────────────────────────
   const renderTrending = () => (
     <div>
-      <h2 className="text-2xl font-bold text-gray-900 mb-6">Trending Opportunities</h2>
-      {loadingTrending ? <LoadingSpinner /> :
+      <h2 className="text-2xl font-bold text-gray-900 mb-6">Trending Now</h2>
+      {loadingTrending && !trendingOpportunities ? <LoadingSpinner /> :
         trendingOpportunities?.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {trendingOpportunities.map((opp) => (
@@ -261,6 +296,7 @@ const Dashboard = () => {
                 { id: 'saved',        name: '🔖 Saved'        },
                 { id: 'applications', name: '📋 Applications' },
                 { id: 'trending',     name: '🔥 Trending'     },
+                { id: 'closing',      name: '⏰ Closing Soon' },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -281,6 +317,7 @@ const Dashboard = () => {
           {activeTab === 'saved'        && renderSaved()}
           {activeTab === 'applications' && renderApplications()}
           {activeTab === 'trending'     && renderTrending()}
+          {activeTab === 'closing'      && renderClosing()}
 
         </div>
       </div>

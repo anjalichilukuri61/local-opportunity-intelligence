@@ -1,14 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import OpportunityCard from '../components/OpportunityCard';
 import Pagination from '../components/Pagination';
 import LoadingSpinner from '../components/LoadingSpinner';
-import OpportunityMap from "../components/OpportunityMap";
 import RecommendedSection from "../components/RecommendedSection";
 import LocationSelector from "../components/LocationSelector";
 import { Search } from 'lucide-react';
 import opportunityService from '../services/opportunityService';
-import { debounce } from '../utils/helpers';
 
 // All category types matching DB values
 const TYPES = ['Job', 'Internship', 'Event', 'Training', 'Scholarship'];
@@ -26,7 +24,6 @@ const Opportunities = () => {
   const [opportunities, setOpportunities] = useState([]);
   const [loading, setLoading]             = useState(false);
   const [error, setError]                 = useState('');
-  const [showMap, setShowMap]             = useState(false);
   const [userLocation, setUserLocation]   = useState(null);
 
   const [pagination, setPagination] = useState({ currentPage: 1, totalPages: 1, total: 0 });
@@ -34,6 +31,10 @@ const Opportunities = () => {
   const [searchKeyword,    setSearchKeyword]    = useState(searchParams.get('keyword')  || '');
   const [selectedLocation, setSelectedLocation] = useState(searchParams.get('location') || '');
   const [selectedType,     setSelectedType]     = useState(searchParams.get('type')     || '');
+
+  const searchTimer = useRef(null);
+  const keywordRef  = useRef(searchKeyword); // latest text in the search box
+  const requestId   = useRef(0);             // only the newest request may update the list
 
   // ── Parse API response consistently ───────────────────────
   const parseResponse = (response, page) => {
@@ -53,47 +54,25 @@ const Opportunities = () => {
   };
 
   // ── Fetch opportunities ───────────────────────────────────
-  const fetchOpportunities = async (page = 1, params = {}) => {
+  const fetchOpportunities = async (page = 1, filters = {}) => {
+    const id = ++requestId.current;
     setLoading(true);
     setError('');
     try {
-      let response;
-      const queryParams = { page, limit: 12 };
-
-      if (params.keyword) {
-        // keyword search
-        response = await opportunityService.search(params.keyword, queryParams);
-      } else if (params.location && params.type) {
-        // both location + type: search all then filter client-side
-        const locRes  = await opportunityService.getByLocation(params.location, { ...queryParams, limit: 200 });
-        const locOpps = locRes.opportunities || locRes.data || locRes || [];
-        const filtered = locOpps.filter((o) =>
-          (o.category || o.type || '').toLowerCase() === params.type.toLowerCase()
-        );
-        setOpportunities(filtered.slice(0, 12));
-        setPagination({ currentPage: 1, totalPages: Math.ceil(filtered.length / 12), total: filtered.length });
-        setLoading(false);
-        return;
-      } else if (params.location) {
-        response = await opportunityService.getByLocation(params.location, queryParams);
-      } else if (params.type) {
-        response = await opportunityService.getByType(params.type, queryParams);
-      } else {
-        response = await opportunityService.getAll(queryParams);
-      }
-
-      parseResponse(response, page);
+      const response = await opportunityService.getAll({ page, limit: 12, ...filters });
+      if (id === requestId.current) parseResponse(response, page);
     } catch (err) {
+      if (id !== requestId.current) return;
       setError(err.response?.data?.message || 'Failed to fetch opportunities');
       setOpportunities([]);
+      setPagination({ currentPage: 1, totalPages: 1, total: 0 });
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   };
 
   // ── On mount ──────────────────────────────────────────────
   useEffect(() => {
-    fetchOpportunities();
     navigator.geolocation.getCurrentPosition(
       (pos) => setUserLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
       () => {}
@@ -106,62 +85,63 @@ const Opportunities = () => {
     const location = searchParams.get('location') || '';
     const type     = searchParams.get('type')     || '';
     const page     = parseInt(searchParams.get('page')) || 1;
+    keywordRef.current = keyword;
     setSearchKeyword(keyword);
     setSelectedLocation(location);
     setSelectedType(type);
     fetchOpportunities(page, { keyword, location, type });
+    return () => clearTimeout(searchTimer.current);
   }, [searchParams]);
 
-  // ── Search handler (debounced) ────────────────────────────
-  const debouncedSearch = debounce((keyword) => {
+  // ── Apply filters (always returns to page 1) ──────────────
+  // Reads the current URL, so a late GPS result cannot restore old filters
+  const applyFilters = (changes = {}) => {
+    clearTimeout(searchTimer.current);
+    const current = new URLSearchParams(window.location.search);
+    const next = {
+      keyword:  keywordRef.current,
+      location: current.get('location') || '',
+      type:     current.get('type')     || '',
+      ...changes,
+    };
     const p = new URLSearchParams();
-    if (keyword)          p.set('keyword',  keyword);
-    if (selectedLocation) p.set('location', selectedLocation);
-    if (selectedType)     p.set('type',     selectedType);
+    Object.entries(next).forEach(([key, value]) => { if (value) p.set(key, value); });
     setSearchParams(p);
-    fetchOpportunities(1, { keyword, location: selectedLocation, type: selectedType });
-  }, 400);
+  };
 
+  // ── Search handler (debounced) ────────────────────────────
   const handleSearch = (value) => {
+    keywordRef.current = value;
     setSearchKeyword(value);
-    debouncedSearch(value);
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(applyFilters, 400);
   };
 
   // ── Location handler ──────────────────────────────────────
   const handleLocationChange = (location) => {
     setSelectedLocation(location);
-    const p = new URLSearchParams();
-    if (searchKeyword) p.set('keyword',  searchKeyword);
-    if (location)      p.set('location', location);
-    if (selectedType)  p.set('type',     selectedType);
-    setSearchParams(p);
-    fetchOpportunities(1, { keyword: searchKeyword, location, type: selectedType });
+    applyFilters({ location });
   };
 
   // ── Type filter handler ───────────────────────────────────
   const handleTypeChange = (type) => {
     setSelectedType(type);
-    const p = new URLSearchParams();
-    if (searchKeyword)    p.set('keyword',  searchKeyword);
-    if (selectedLocation) p.set('location', selectedLocation);
-    if (type)             p.set('type',     type);
-    setSearchParams(p);
-    fetchOpportunities(1, { keyword: searchKeyword, location: selectedLocation, type });
+    applyFilters({ type });
   };
 
   const handlePageChange = (page) => {
     const p = new URLSearchParams(searchParams);
     p.set('page', page);
     setSearchParams(p);
-    fetchOpportunities(page, { keyword: searchKeyword, location: selectedLocation, type: selectedType });
   };
 
   const clearFilters = () => {
+    clearTimeout(searchTimer.current);
+    keywordRef.current = '';
     setSearchKeyword('');
     setSelectedLocation('');
     setSelectedType('');
     setSearchParams({});
-    fetchOpportunities(1, {});
   };
 
   const hasActiveFilters = searchKeyword || selectedLocation || selectedType;
@@ -246,20 +226,6 @@ const Opportunities = () => {
               })}
             </div>
 
-            {/* Map toggle */}
-            <button
-              onClick={() => setShowMap(!showMap)}
-              style={{
-                padding: '10px 18px', whiteSpace: 'nowrap',
-                background: showMap ? '#6366f1' : 'white',
-                color: showMap ? 'white' : '#6366f1',
-                border: '2px solid #6366f1', borderRadius: '8px',
-                cursor: 'pointer', fontWeight: 600, fontSize: 14,
-                transition: 'all 0.2s',
-              }}
-            >
-              {showMap ? '📋 List View' : '🗺️ Map View'}
-            </button>
           </div>
 
           {/* Active filter pills + clear */}
@@ -293,7 +259,7 @@ const Opportunities = () => {
           )}
 
           {/* Count */}
-          {!showMap && pagination.total > 0 && (
+          {pagination.total > 0 && (
             <p className="text-sm text-gray-400 mb-4">
               {pagination.total} opportunities found
               {selectedType && ` · ${selectedType}s`}
@@ -301,67 +267,57 @@ const Opportunities = () => {
             </p>
           )}
 
-          {/* MAP VIEW */}
-          {showMap && (
-            <div style={{ marginBottom: 32 }}>
-              <OpportunityMap opportunities={opportunities} userLocation={userLocation} radius={1000} />
+          {/* LIST VIEW */}
+          {/* Hidden while searching, so only matching results show */}
+          {!hasActiveFilters && <RecommendedSection userLocation={userLocation} />}
+
+          <div className="mb-4">
+            <h2 className="text-xl font-bold text-gray-900">
+              {selectedType
+                ? `${selectedType === 'Event' ? 'Hackathons & Events'
+                    : selectedType === 'Training' ? 'Workshops & Training'
+                    : selectedType + 's'}`
+                : 'All Opportunities'}
+            </h2>
+          </div>
+
+          {loading ? (
+            <LoadingSpinner />
+          ) : error ? (
+            <div className="text-center py-12 text-red-500">{error}</div>
+          ) : opportunities.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {opportunities.map((opp) => (
+                <OpportunityCard key={opp._id} opportunity={opp} />
+              ))}
+            </div>
+          ) : (
+            <div className="text-center py-16">
+              <p className="text-4xl mb-4">🔍</p>
+              <p className="text-gray-500 text-lg font-medium">No opportunities found</p>
+              <p className="text-gray-400 text-sm mt-1">
+                {searchKeyword
+                  ? `No results for "${searchKeyword}"`
+                  : selectedLocation
+                  ? `No opportunities in ${selectedLocation} yet`
+                  : 'Try adjusting your filters'}
+              </p>
+              {hasActiveFilters && (
+                <button onClick={clearFilters} className="mt-4 text-primary-600 underline text-sm">
+                  Clear all filters
+                </button>
+              )}
             </div>
           )}
 
-          {/* LIST VIEW */}
-          {!showMap && (
-            <>
-              <RecommendedSection userLocation={userLocation} />
-
-              <div className="mb-4">
-                <h2 className="text-xl font-bold text-gray-900">
-                  {selectedType
-                    ? `${selectedType === 'Event' ? 'Hackathons & Events'
-                        : selectedType === 'Training' ? 'Workshops & Training'
-                        : selectedType + 's'}`
-                    : 'All Opportunities'}
-                </h2>
-              </div>
-
-              {loading ? (
-                <LoadingSpinner />
-              ) : error ? (
-                <div className="text-center py-12 text-red-500">{error}</div>
-              ) : opportunities.length > 0 ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {opportunities.map((opp) => (
-                    <OpportunityCard key={opp._id} opportunity={opp} />
-                  ))}
-                </div>
-              ) : (
-                <div className="text-center py-16">
-                  <p className="text-4xl mb-4">🔍</p>
-                  <p className="text-gray-500 text-lg font-medium">No opportunities found</p>
-                  <p className="text-gray-400 text-sm mt-1">
-                    {searchKeyword
-                      ? `No results for "${searchKeyword}"`
-                      : selectedLocation
-                      ? `No opportunities in ${selectedLocation} yet`
-                      : 'Try adjusting your filters'}
-                  </p>
-                  {hasActiveFilters && (
-                    <button onClick={clearFilters} className="mt-4 text-primary-600 underline text-sm">
-                      Clear all filters
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {pagination.totalPages > 1 && (
-                <div className="mt-8">
-                  <Pagination
-                    currentPage={pagination.currentPage}
-                    totalPages={pagination.totalPages}
-                    onPageChange={handlePageChange}
-                  />
-                </div>
-              )}
-            </>
+          {pagination.totalPages > 1 && (
+            <div className="mt-8">
+              <Pagination
+                currentPage={pagination.currentPage}
+                totalPages={pagination.totalPages}
+                onPageChange={handlePageChange}
+              />
+            </div>
           )}
 
         </div>

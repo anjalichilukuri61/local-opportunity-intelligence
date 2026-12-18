@@ -121,6 +121,20 @@ const Profile = () => {
     }
   };
 
+  // Save only the detected city, so recommendations use it right away
+  const handleGPSDetect = async (city) => {
+    setErrors({});
+    setSuccess('');
+    const result = await updateProfile({ preferredLocation: city });
+    if (result.success) {
+      updateUser(result.data);
+      setSuccess(`Location saved: ${city}. Your recommendations are updated.`);
+      setTimeout(() => setSuccess(''), 3000);
+    } else {
+      setErrors({ general: result.error });
+    }
+  };
+
   const handlePasswordSubmit = async (e) => {
     e.preventDefault();
     setErrors({});
@@ -330,11 +344,13 @@ const Profile = () => {
                         </label>
                         <LocationSelector
                           value={profileData.preferredLocation}
-                          onChange={(val) => setProfileData({ ...profileData, preferredLocation: val })}
+                          onChange={(val) => setProfileData((prev) => ({ ...prev, preferredLocation: val }))}
+                          onDetect={handleGPSDetect}
+                          gpsLabel="Get GPS"
                           placeholder="Type city or use GPS..."
                         />
                         <p className="mt-1 text-xs text-gray-400">
-                          Type any city name, pick from list, or click GPS to auto-detect
+                          Type any city name, pick from list, or click Get GPS to auto-detect
                         </p>
                       </div>
 

@@ -48,6 +48,7 @@ export default function RecommendedSection({ userLocation }) {
   const hasPreferences =
     profile?.interests?.length > 0 ||
     profile?.skills?.length > 0 ||
+    profile?.preferredLocation ||
     userLocation;
 
   if (loading || !hasPreferences || recommendations.length === 0) return null;
@@ -61,7 +62,9 @@ export default function RecommendedSection({ userLocation }) {
             ✨ Recommended for You
           </h2>
           <p style={{ fontSize: "13px", color: "#6b7280", marginTop: 2 }}>
-            {userLocation
+            {profile?.preferredLocation
+              ? `Prioritising opportunities in ${profile.preferredLocation}`
+              : userLocation
               ? `Based on your interests & opportunities within 1000km of your location`
               : `Based on your interests and skills`}
           </p>

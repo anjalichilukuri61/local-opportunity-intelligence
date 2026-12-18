@@ -42,7 +42,7 @@ exports.getSavedOpportunities = async (req, res) => {
 exports.removeBookmark = async (req, res) => {
     try {
 
-        await Bookmark.findOneAndDelete({
+        await Bookmark.deleteMany({
             user: req.user.id,
             opportunity: req.params.id
         });

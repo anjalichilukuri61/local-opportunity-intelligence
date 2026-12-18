@@ -67,6 +67,9 @@ const Register = () => {
     }
   };
 
+  // Typing in a field resets its error to '', so only count real messages
+  const errorMessages = Object.values(errors).filter(Boolean);
+
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-md w-full space-y-8">
@@ -86,7 +89,7 @@ const Register = () => {
         </div>
         
         <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
-          {(error || Object.keys(errors).length > 0) && (
+          {(error || errorMessages.length > 0) && (
             <div className="rounded-md bg-red-50 p-4">
               <div className="flex">
                 <AlertCircle className="h-5 w-5 text-red-400" />
@@ -94,10 +97,10 @@ const Register = () => {
                   <h3 className="text-sm font-medium text-red-800">
                     {error || 'Please fix the errors below'}
                   </h3>
-                  {Object.keys(errors).length > 0 && (
+                  {errorMessages.length > 0 && (
                     <div className="mt-2 text-sm text-red-700">
                       <ul className="list-disc list-inside">
-                        {Object.values(errors).map((error, index) => (
+                        {errorMessages.map((error, index) => (
                           <li key={index}>{error}</li>
                         ))}
                       </ul>

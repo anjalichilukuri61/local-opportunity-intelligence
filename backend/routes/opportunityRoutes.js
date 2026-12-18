@@ -13,6 +13,7 @@ const {
   getNearbyOpportunities,
   getTrendingOpportunities,
   getRecommendedOpportunities,
+  getClosingSoonOpportunities,
 } = require("../controllers/opportunityController");
 
 const authMiddleware = require("../middleware/authMiddleware");
@@ -42,5 +43,6 @@ router.get("/type/:type", getOpportunitiesByType);
 router.get("/search", searchOpportunities);
 router.get("/nearby", getNearbyOpportunities);
 router.get("/trending", getTrendingOpportunities);
+router.get("/closing-soon", getClosingSoonOpportunities);
 router.get("/recommended", authMiddleware, getRecommendedOpportunities);
 module.exports = router;

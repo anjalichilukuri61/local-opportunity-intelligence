@@ -33,12 +33,30 @@ exports.getOpportunities = async (req, res) => {
     const limit = parseInt(req.query.limit) || 12;
     const skip  = (page - 1) * limit;
 
-    const opportunities = await Opportunity.find()
+    // Optional filters; every one that is given must match
+    const keyword  = String(req.query.keyword  || "").trim();
+    const location = String(req.query.location || "").trim();
+    const type     = String(req.query.type     || "").trim();
+
+    const filters = [];
+    if (keyword) {
+      const match = new RegExp(escapeRegex(keyword), "i");
+      filters.push({
+        $or: [{ title: match }, { description: match }, { organization: match }, { location: match }],
+      });
+    }
+    const cityMatch = cityRegex(location);
+    if (cityMatch) filters.push({ location: cityMatch });
+    if (type) filters.push({ category: new RegExp(`^${escapeRegex(type)}$`, "i") });
+
+    const query = filters.length ? { $and: filters } : {};
+
+    const opportunities = await Opportunity.find(query)
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit);
 
-    const total = await Opportunity.countDocuments();
+    const total = await Opportunity.countDocuments(query);
 
     res.json({
       total,
@@ -202,23 +220,99 @@ exports.getNearbyOpportunities = async (req, res) => {
 };
 
 // ── Get trending opportunities ────────────────────────────────
+// Trending score = unique applications + unique saves in the last 7 days.
+// Calculated on each request, so rankings always reflect current activity.
+const TRENDING_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const TRENDING_LIMIT = 10;
+
+// Per opportunity: how many different users acted on it since the given date
+const countUniqueUsers = (Model, since) =>
+  Model.aggregate([
+    { $match: { createdAt: { $gte: since } } },
+    { $group: { _id: { opportunity: "$opportunity", user: "$user" }, at: { $max: "$createdAt" } } },
+    { $group: { _id: "$_id.opportunity", users: { $sum: 1 }, latest: { $max: "$at" } } },
+  ]);
+
 exports.getTrendingOpportunities = async (req, res) => {
   try {
-    const opportunities = await Opportunity.find();
-    const popularityData = await Promise.all(
-      opportunities.map(async (opp) => {
-        const applicationCount = await Application.countDocuments({ opportunity: opp._id });
-        const bookmarkCount    = await Bookmark.countDocuments({ opportunity: opp._id });
-        return { opportunity: opp, score: applicationCount + bookmarkCount };
-      })
-    );
-    popularityData.sort((a, b) => b.score - a.score);
-    const topN = parseInt(req.query.limit) || 5;
-    const trending = popularityData.slice(0, topN).map((item) => item.opportunity);
-    res.json(trending);
+    const now = new Date();
+    const since = new Date(now.getTime() - TRENDING_WINDOW_MS);
+
+    const activity = await Promise.all([
+      countUniqueUsers(Application, since),
+      countUniqueUsers(Bookmark, since),
+    ]);
+
+    const scores = new Map();
+    activity.flat().forEach(({ _id, users, latest }) => {
+      const entry = scores.get(String(_id)) || { score: 0, latest: 0 };
+      entry.score += users;
+      entry.latest = Math.max(entry.latest, latest.getTime());
+      scores.set(String(_id), entry);
+    });
+
+    // Only opportunities with activity, and only those not yet expired
+    const active = await Opportunity.find({
+      _id: { $in: [...scores.keys()] },
+      deadline: { $gte: now },
+    });
+
+    // Highest score first; ties go to the most recent activity
+    const rank = (opp) => scores.get(String(opp._id));
+    active.sort((a, b) => rank(b).score - rank(a).score || rank(b).latest - rank(a).latest);
+
+    const topN = Math.min(parseInt(req.query.limit) || TRENDING_LIMIT, TRENDING_LIMIT);
+    res.json(active.slice(0, topN));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
+};
+
+// ── Get opportunities closing soon ────────────────────────────
+// Deadlines from tomorrow up to 7 days ahead, counted in the user's calendar days.
+const DAY_MS = 24 * 60 * 60 * 1000;
+const CLOSING_SOON_DAYS = 7;
+
+exports.getClosingSoonOpportunities = async (req, res) => {
+  try {
+    // Minutes from the browser's getTimezoneOffset() (India is -330)
+    const offset = parseInt(req.query.tzOffset, 10);
+    const offsetMs = (Math.abs(offset) <= 840 ? offset : 0) * 60 * 1000;
+
+    const dayNumber = (date) => Math.floor((date.getTime() - offsetMs) / DAY_MS);
+    const today = dayNumber(new Date());
+    const startOfDay = (day) => new Date(day * DAY_MS + offsetMs);
+
+    const opportunities = await Opportunity.find({
+      deadline: {
+        $gte: startOfDay(today + 1),
+        $lt:  startOfDay(today + CLOSING_SOON_DAYS + 1),
+      },
+    })
+      .select("title organization location category deadline sourceUrl")
+      .sort({ deadline: 1 })
+      .lean();
+
+    res.json(opportunities.map((opp) => ({ ...opp, daysLeft: dayNumber(opp.deadline) - today })));
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Cities that appear under more than one spelling
+const CITY_ALIASES = [
+  ["bangalore", "bengaluru"], ["mumbai", "bombay"], ["chennai", "madras"],
+  ["kolkata", "calcutta"], ["kochi", "cochin"], ["visakhapatnam", "vizag"],
+  ["vadodara", "baroda"], ["gurgaon", "gurugram"],
+];
+
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const cityRegex = (location) => {
+  const city = location.split(",")[0].trim();
+  if (!city) return null;
+  const names = CITY_ALIASES.find((group) => group.includes(city.toLowerCase())) || [city];
+  return new RegExp(names.map(escapeRegex).join("|"), "i");
 };
 
 // ── Get recommended opportunities ────────────────────────────
@@ -241,24 +335,30 @@ exports.getRecommendedOpportunities = async (req, res) => {
       workshop:   "Training",
     };
 
-    // Build base query
-    let query = {};
-
-    // Filter by GPS radius if coords provided
+    // Location first: saved city name, plus GPS radius if coords provided
+    const cityMatch = cityRegex(userLocation);
+    const locationFilters = [];
+    if (cityMatch) locationFilters.push({ location: cityMatch });
     if (lat && lng) {
-      query.coordinates = {
-        $near: {
-          $geometry: {
-            type: "Point",
-            coordinates: [parseFloat(lng), parseFloat(lat)],
+      locationFilters.push({
+        coordinates: {
+          $geoWithin: {
+            // radius in radians (Earth radius 6378.1 km)
+            $centerSphere: [[parseFloat(lng), parseFloat(lat)], parseFloat(radius) / 6378.1],
           },
-          $maxDistance: parseFloat(radius) * 1000,
         },
-      };
+      });
     }
 
+    let opportunities = locationFilters.length
+      ? await Opportunity.find({ $or: locationFilters }).sort({ createdAt: -1 }).limit(50)
+      : [];
+
+    // Nothing for this location: recommend by interests instead
+    let query = {};
+
     // Filter by user interests → categories
-    if (userInterests.length > 0) {
+    if (opportunities.length === 0 && userInterests.length > 0) {
       const categories = [...new Set(
         userInterests.map((i) => categoryMap[i.toLowerCase()]).filter(Boolean)
       )];
@@ -267,21 +367,15 @@ exports.getRecommendedOpportunities = async (req, res) => {
       }
     }
 
-    let opportunities = await Opportunity.find(query)
-      .sort({ createdAt: -1 })
-      .limit(50);
+    if (opportunities.length === 0) {
+      opportunities = await Opportunity.find(query)
+        .sort({ createdAt: -1 })
+        .limit(50);
+    }
 
     // Fallback: if no results, return recent opportunities
     if (opportunities.length === 0) {
-      const fallbackQuery = lat && lng ? {
-        coordinates: {
-          $near: {
-            $geometry: { type: "Point", coordinates: [parseFloat(lng), parseFloat(lat)] },
-            $maxDistance: parseFloat(radius) * 1000,
-          },
-        },
-      } : {};
-      opportunities = await Opportunity.find(fallbackQuery)
+      opportunities = await Opportunity.find()
         .sort({ createdAt: -1 })
         .limit(20);
     }
@@ -294,14 +388,13 @@ exports.getRecommendedOpportunities = async (req, res) => {
         let score = appCount + bkmCount;
 
         // +10 if preferred location matches
-        if (userLocation && opp.location?.toLowerCase().includes(userLocation.toLowerCase())) {
-          score += 10;
-        }
+        const inCity = !!cityMatch && cityMatch.test(opp.location || "");
+        if (inCity) score += 10;
 
         // +3 per skill keyword match in title/description
         userSkills.forEach((skill) => {
-          if (new RegExp(skill, "i").test(opp.title) ||
-              new RegExp(skill, "i").test(opp.description)) {
+          const skillMatch = new RegExp(escapeRegex(skill), "i"); // e.g. "C++"
+          if (skillMatch.test(opp.title) || skillMatch.test(opp.description)) {
             score += 3;
           }
         });
@@ -310,11 +403,12 @@ exports.getRecommendedOpportunities = async (req, res) => {
         const matchedCategories = userInterests.map((i) => categoryMap[i.toLowerCase()]).filter(Boolean);
         if (matchedCategories.includes(opp.category)) score += 5;
 
-        return { opportunity: opp, score };
+        return { opportunity: opp, score, inCity };
       })
     );
 
-    scored.sort((a, b) => b.score - a.score);
+    // Opportunities in the user's city come first, then by score
+    scored.sort((a, b) => b.inCity - a.inCity || b.score - a.score);
 
     const topN = parseInt(req.query.limit) || 6;
     res.json(scored.slice(0, topN).map((item) => item.opportunity));
