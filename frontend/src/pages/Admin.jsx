@@ -1,506 +1,348 @@
-import React, { useState, useEffect } from 'react';
-import { useApi } from '../hooks/useApi';
-import { useMutation } from '../hooks/useApi';
-import Modal, { ModalHeader, ModalBody, ModalFooter } from '../components/Modal';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  Layers, Clock, CheckCircle, XCircle, Copy, CalendarX, LayoutDashboard,
+  Plus, Eye, Edit, Trash2, Search, AlertCircle, Briefcase, Users, LogOut, ShieldCheck,
+} from 'lucide-react';
+import Modal from '../components/Modal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import Pagination from '../components/Pagination';
-import { 
-  Plus, 
-  Edit, 
-  Trash2, 
-  Eye, 
-  Search, 
-  Filter,
-  X,
-  Calendar,
-  MapPin,
-  Briefcase,
-  Building,
-  Users,
-  CheckCircle,
-  XCircle,
-  Clock
-} from 'lucide-react';
-import opportunityService from '../services/opportunityService';
-import applicationService from '../services/applicationService';
+import OpportunityForm from '../components/OpportunityForm';
+import StatusBadge from '../components/StatusBadge';
+import adminService from '../services/adminService';
+import AdminAccounts from '../components/AdminAccounts';
+import { useAdminAuth } from '../context/AdminAuthContext';
 import { formatDate } from '../utils/helpers';
 
+const VIEWS = [
+  { id: 'dashboard',  name: 'Dashboard',  icon: LayoutDashboard },
+  { id: 'pending',    name: 'Pending Approvals', icon: Clock,       card: 'Pending approvals',     key: 'pending',    color: 'bg-yellow-500' },
+  { id: 'approved',   name: 'Approved',   icon: CheckCircle, card: 'Approved',              key: 'approved',   color: 'bg-green-500'  },
+  { id: 'rejected',   name: 'Rejected',   icon: XCircle,     card: 'Rejected',              key: 'rejected',   color: 'bg-red-500'    },
+  { id: 'duplicates', name: 'Duplicates', icon: Copy,        card: 'Duplicate submissions', key: 'duplicates', color: 'bg-gray-500'   },
+  { id: 'expired',    name: 'Expired',    icon: CalendarX,   card: 'Expired',               key: 'expired',    color: 'bg-purple-500' },
+  { id: 'all',        name: 'Opportunity Management', icon: Briefcase },
+  { id: 'accounts',   name: 'Admin Accounts',         icon: Users },
+];
+const CARDS = [{ id: 'all', card: 'Total opportunities', key: 'total', color: 'bg-blue-500', icon: Layers }, ...VIEWS.filter((v) => v.card)];
+
+const isLink = (url) => /^https?:\/\//i.test(url || '');
+const errorText = (error) => error.response?.data?.message || 'Something went wrong. Please try again.';
+
+const Detail = ({ label, children }) => (
+  <div>
+    <dt className="text-xs text-gray-400">{label}</dt>
+    <dd className="text-sm text-gray-800 break-words">{children || <span className="text-gray-400">Not provided</span>}</dd>
+  </div>
+);
+
+const Details = ({ opp, full }) => (
+  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+    <Detail label="Location">{opp.location}</Detail>
+    <Detail label="Category">{opp.category}</Detail>
+    <Detail label="Salary / stipend">{opp.stipend}</Detail>
+    <Detail label="Deadline">{opp.deadline && formatDate(opp.deadline)}</Detail>
+    <Detail label="Skills">{opp.skills?.join(', ')}</Detail>
+    <Detail label="Eligibility">{opp.eligibility}</Detail>
+    <Detail label="Source URL">
+      {isLink(opp.sourceUrl)
+        ? <a href={opp.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:underline break-all">{opp.sourceUrl}</a>
+        : opp.sourceUrl}
+    </Detail>
+    <Detail label="Submitted date">{formatDate(opp.submittedAt || opp.createdAt)}</Detail>
+    <Detail label="Submitted by">
+      {opp.submittedBy ? `${opp.submittedBy.name} (${opp.submittedBy.email})` : `Not user-submitted (${opp.source})`}
+    </Detail>
+    <div className="sm:col-span-2">
+      <Detail label="Description">
+        {opp.description && <span className={full ? 'whitespace-pre-line' : 'line-clamp-3'}>{opp.description.replace(/<[^>]*>/g, ' ')}</span>}
+      </Detail>
+    </div>
+    {opp.reviewedAt && (
+      <Detail label="Last reviewed">{`${opp.reviewedBy?.name || 'Admin'} on ${formatDate(opp.reviewedAt)}`}</Detail>
+    )}
+    {opp.rejectionReason && <Detail label="Rejection reason">{opp.rejectionReason}</Detail>}
+    {opp.duplicateOf && <Detail label="Duplicate of">{`${opp.duplicateOf.title || opp.duplicateOf.sourceUrl} (${opp.duplicateOf.status})`}</Detail>}
+    {full && <Detail label="ID">{opp._id}</Detail>}
+  </dl>
+);
+
 const Admin = () => {
-  const [activeTab, setActiveTab] = useState('opportunities');
-  const [opportunities, setOpportunities] = useState([]);
+  const { admin, logout } = useAdminAuth();
+  const [view, setView] = useState('dashboard');
+  const [stats, setStats] = useState(null);
+  const [result, setResult] = useState({ opportunities: [], totalPages: 1, total: 0 });
+  const [page, setPage] = useState(1);
+  const [searchText, setSearchText] = useState('');
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(null); // { type, text }
+  const [dialog, setDialog] = useState(null);   // { kind, opp }
+  const [input, setInput] = useState('');
   const [applications, setApplications] = useState([]);
-  const [selectedOpportunity, setSelectedOpportunity] = useState(null);
-  const [selectedApplications, setSelectedApplications] = useState([]);
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [isApplicationsModalOpen, setIsApplicationsModalOpen] = useState(false);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pagination, setPagination] = useState({ totalPages: 1, total: 0 });
+  const latest = useRef(0);
 
-  // Form data
-  const [formData, setFormData] = useState({
-    title: '',
-    company: '',
-    location: '',
-    type: '',
-    category: '',
-    description: '',
-    requirements: '',
-    deadline: '',
-    url: '',
-  });
-
-  // API hooks
-  const { data: opportunitiesData, loading: loadingOpportunities, refetch: refetchOpportunities } = useApi('/opportunities');
-  const { mutate: createOpportunity, loading: creating } = useMutation('/opportunities', 'POST');
-  const { mutate: updateOpportunity, loading: updating } = useMutation('', 'PUT');
-  const { mutate: deleteOpportunity, loading: deleting } = useMutation('', 'DELETE');
-
-  useEffect(() => {
-    if (opportunitiesData) {
-      setOpportunities(opportunitiesData.opportunities || opportunitiesData.data || []);
-      setPagination({
-        totalPages: opportunitiesData.totalPages || 1,
-        total: opportunitiesData.total || 0,
-      });
-    }
-  }, [opportunitiesData]);
-
-  const resetForm = () => {
-    setFormData({
-      title: '',
-      company: '',
-      location: '',
-      type: '',
-      category: '',
-      description: '',
-      requirements: '',
-      deadline: '',
-      url: '',
-    });
-  };
-
-  const handleCreateOpportunity = async (e) => {
-    e.preventDefault();
-    const result = await createOpportunity(formData);
-    if (result.success) {
-      setIsCreateModalOpen(false);
-      resetForm();
-      refetchOpportunities();
-    }
-  };
-
-  const handleEditOpportunity = async (e) => {
-    e.preventDefault();
-    const result = await updateOpportunity(`/opportunities/${selectedOpportunity._id}`, formData);
-    if (result.success) {
-      setIsEditModalOpen(false);
-      resetForm();
-      setSelectedOpportunity(null);
-      refetchOpportunities();
-    }
-  };
-
-  const handleDeleteOpportunity = async (id) => {
-    if (window.confirm('Are you sure you want to delete this opportunity?')) {
-      const result = await deleteOpportunity(`/opportunities/${id}`);
-      if (result.success) {
-        refetchOpportunities();
-      }
-    }
-  };
-
-  const openEditModal = (opportunity) => {
-    setSelectedOpportunity(opportunity);
-    setFormData({
-      title: opportunity.title,
-      company: opportunity.company,
-      location: opportunity.location,
-      type: opportunity.type,
-      category: opportunity.category || '',
-      description: opportunity.description || '',
-      requirements: opportunity.requirements || '',
-      deadline: opportunity.deadline ? new Date(opportunity.deadline).toISOString().split('T')[0] : '',
-      url: opportunity.url || '',
-    });
-    setIsEditModalOpen(true);
-  };
-
-  const viewApplications = async (opportunityId) => {
+  const load = useCallback(async () => {
+    const id = ++latest.current;
+    setLoading(true);
     try {
-      const response = await applicationService.getByOpportunity(opportunityId);
-      setSelectedApplications(response.applications || response.data || []);
-      setIsApplicationsModalOpen(true);
+      const [counts, list] = await Promise.all([
+        adminService.stats(),
+        ['dashboard', 'accounts'].includes(view) ? null : adminService.list({ view, page, search, category }),
+      ]);
+      if (id !== latest.current) return;
+      setStats(counts);
+      if (list) {
+        // The last item on a page was just moved away: step back a page
+        if (page > 1 && !list.opportunities.length) setPage(page - 1);
+        setResult(list);
+      }
     } catch (error) {
-      console.error('Failed to fetch applications:', error);
+      if (id === latest.current) setMessage({ type: 'error', text: errorText(error) });
+    } finally {
+      if (id === latest.current) setLoading(false);
+    }
+  }, [view, page, search, category]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const openView = (id) => {
+    setView(id); setPage(1); setSearch(''); setSearchText(''); setCategory('');
+    setResult({ opportunities: [], totalPages: 1, total: 0 });
+    setMessage(null);
+  };
+
+  const openDialog = async (kind, opp) => {
+    setDialog({ kind, opp });
+    setInput(kind === 'duplicate' ? opp.duplicateOf?._id || '' : '');
+    setMessage(null);
+    setApplications([]);
+    if (kind === 'view') {
+      try { setApplications(await adminService.applications(opp._id)); } catch { /* details still show */ }
     }
   };
 
-  const filteredOpportunities = opportunities.filter(opp =>
-    opp.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    opp.company.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    opp.location.toLowerCase().includes(searchTerm.toLowerCase())
+  const close = useCallback(() => setDialog(null), []);
+
+  // Runs one admin action, reports the outcome and refreshes the counts and list
+  const run = async (action, successText) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await action();
+      setDialog(null);
+      setMessage({ type: 'success', text: successText });
+      await load();
+      return true;
+    } catch (error) {
+      setMessage({ type: 'error', text: errorText(error) });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const banner = message && (
+    <div role="status" className={`mb-4 rounded-md p-3 flex items-center gap-2 text-sm ${
+      message.type === 'error' ? 'bg-red-50 text-red-800' : 'bg-green-50 text-green-800'}`}>
+      {message.type === 'error' ? <AlertCircle className="h-5 w-5 flex-shrink-0" /> : <CheckCircle className="h-5 w-5 flex-shrink-0" />}
+      {message.text}
+    </div>
   );
 
-  const OpportunityForm = ({ isEdit = false }) => (
-    <form onSubmit={isEdit ? handleEditOpportunity : handleCreateOpportunity} className="space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-700">Title *</label>
-          <input
-            type="text"
-            required
-            value={formData.title}
-            onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-            className="mt-1 input-field"
-          />
-        </div>
-        <div>
-          <label className="block text-sm font-medium text-gray-700">Company *</label>
-          <input
-            type="text"
-            required
-            value={formData.company}
-            onChange={(e) => setFormData({ ...formData, company: e.target.value })}
-            className="mt-1 input-field"
-          />
-        </div>
+  const actions = (opp) => {
+    const own = opp.submittedBy?.email?.toLowerCase() === admin.email;
+    const button = 'inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-medium border';
+    return (
+      <div className="flex flex-wrap gap-2 mt-4 pt-3 border-t border-gray-100">
+        <button className={`${button} border-gray-300 text-gray-700`} onClick={() => openDialog('view', opp)}><Eye className="w-4 h-4" />View details</button>
+        <button className={`${button} border-gray-300 text-gray-700`} onClick={() => openDialog('edit', opp)}><Edit className="w-4 h-4" />Edit</button>
+        {opp.status !== 'APPROVED' && (
+          <button disabled={own} title={own ? 'Another admin must approve your own submission' : undefined}
+            className={`${button} border-green-600 bg-green-600 text-white disabled:opacity-40 disabled:cursor-not-allowed`}
+            onClick={() => openDialog('approve', opp)}><CheckCircle className="w-4 h-4" />Approve</button>
+        )}
+        {opp.status !== 'REJECTED' && (
+          <button className={`${button} border-red-300 text-red-700`} onClick={() => openDialog('reject', opp)}>
+            <XCircle className="w-4 h-4" />{opp.status === 'APPROVED' ? 'Remove from site' : 'Reject'}
+          </button>
+        )}
+        {opp.status !== 'DUPLICATE' && (
+          <button className={`${button} border-gray-300 text-gray-700`} onClick={() => openDialog('duplicate', opp)}><Copy className="w-4 h-4" />Mark as duplicate</button>
+        )}
+        {['manual', 'user'].includes(opp.source) && (
+          <button className={`${button} border-red-300 text-red-700`} onClick={() => openDialog('delete', opp)}><Trash2 className="w-4 h-4" />Delete</button>
+        )}
       </div>
+    );
+  };
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-700">Location *</label>
-          <input
-            type="text"
-            required
-            value={formData.location}
-            onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-            className="mt-1 input-field"
-          />
-        </div>
-        <div>
-          <label className="block text-sm font-medium text-gray-700">Type *</label>
-          <select
-            required
-            value={formData.type}
-            onChange={(e) => setFormData({ ...formData, type: e.target.value })}
-            className="mt-1 input-field"
-          >
-            <option value="">Select type</option>
-            <option value="Full-time">Full-time</option>
-            <option value="Part-time">Part-time</option>
-            <option value="Contract">Contract</option>
-            <option value="Internship">Internship</option>
-            <option value="Remote">Remote</option>
-            <option value="Freelance">Freelance</option>
-          </select>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-700">Category</label>
-          <input
-            type="text"
-            value={formData.category}
-            onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-            className="mt-1 input-field"
-          />
-        </div>
-        <div>
-          <label className="block text-sm font-medium text-gray-700">Deadline *</label>
-          <input
-            type="date"
-            required
-            value={formData.deadline}
-            onChange={(e) => setFormData({ ...formData, deadline: e.target.value })}
-            className="mt-1 input-field"
-          />
-        </div>
-      </div>
-
-      <div>
-        <label className="block text-sm font-medium text-gray-700">URL</label>
-        <input
-          type="url"
-          value={formData.url}
-          onChange={(e) => setFormData({ ...formData, url: e.target.value })}
-          className="mt-1 input-field"
-        />
-      </div>
-
-      <div>
-        <label className="block text-sm font-medium text-gray-700">Description</label>
-        <textarea
-          rows={4}
-          value={formData.description}
-          onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-          className="mt-1 input-field"
-        />
-      </div>
-
-      <div>
-        <label className="block text-sm font-medium text-gray-700">Requirements</label>
-        <textarea
-          rows={4}
-          value={formData.requirements}
-          onChange={(e) => setFormData({ ...formData, requirements: e.target.value })}
-          className="mt-1 input-field"
-        />
-      </div>
-    </form>
-  );
+  const CONFIRM = {
+    approve:   { title: 'Approve opportunity', label: 'Approve', style: 'btn-primary', text: 'It will become visible to everyone.',
+                 action: (o) => adminService.approve(o._id), done: 'Approved and published.' },
+    reject:    { title: 'Reject opportunity', label: 'Reject', style: 'btn-danger', text: 'It will not be shown in the application.',
+                 action: (o) => adminService.reject(o._id, input), done: 'Rejected.', field: 'Rejection reason *', required: true },
+    duplicate: { title: 'Mark as duplicate', label: 'Mark as duplicate', style: 'btn-primary', text: 'The record is kept but not shown.',
+                 action: (o) => adminService.duplicate(o._id, input.trim() || undefined), done: 'Marked as duplicate.', field: 'ID of the original (optional)' },
+    delete:    { title: 'Delete opportunity', label: 'Delete', style: 'btn-danger', text: 'This permanently deletes it, with its saves and applications.',
+                 action: (o) => adminService.remove(o._id), done: 'Deleted.' },
+  };
+  const confirm = dialog && CONFIRM[dialog.kind];
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className="py-6">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="mb-8">
-            <h1 className="text-3xl font-bold text-gray-900">Admin Panel</h1>
-            <p className="mt-2 text-gray-600">
-              Manage opportunities and view applications.
-            </p>
-          </div>
-
-          {/* Tabs */}
-          <div className="border-b border-gray-200 mb-6">
-            <nav className="-mb-px flex space-x-8">
-              <button
-                onClick={() => setActiveTab('opportunities')}
-                className={`py-2 px-1 border-b-2 font-medium text-sm ${
-                  activeTab === 'opportunities'
-                    ? 'border-primary-500 text-primary-600'
-                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                }`}
-              >
-                <Briefcase className="w-4 h-4 inline mr-2" />
-                Opportunities
-              </button>
-              <button
-                onClick={() => setActiveTab('applications')}
-                className={`py-2 px-1 border-b-2 font-medium text-sm ${
-                  activeTab === 'applications'
-                    ? 'border-primary-500 text-primary-600'
-                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                }`}
-              >
-                <Users className="w-4 h-4 inline mr-2" />
-                Applications
-              </button>
-            </nav>
-          </div>
-
-          {/* Opportunities Tab */}
-          {activeTab === 'opportunities' && (
-            <div>
-              {/* Actions Bar */}
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 space-y-3 sm:space-y-0">
-                <div className="flex items-center space-x-3">
-                  <button
-                    onClick={() => {
-                      resetForm();
-                      setIsCreateModalOpen(true);
-                    }}
-                    className="btn btn-primary"
-                  >
-                    <Plus className="w-4 h-4 mr-2" />
-                    Add Opportunity
-                  </button>
-                </div>
-
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <Search className="h-5 w-5 text-gray-400" />
-                  </div>
-                  <input
-                    type="text"
-                    placeholder="Search opportunities..."
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    className="input-field pl-10"
-                  />
-                </div>
-              </div>
-
-              {/* Opportunities Table */}
-              {loadingOpportunities ? (
-                <div className="flex justify-center py-12">
-                  <LoadingSpinner size="lg" />
-                </div>
-              ) : (
-                <div className="card overflow-hidden">
-                  <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-gray-200">
-                      <thead className="bg-gray-50">
-                        <tr>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Title
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Company
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Location
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Type
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Deadline
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Actions
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="bg-white divide-y divide-gray-200">
-                        {filteredOpportunities.map((opportunity) => (
-                          <tr key={opportunity._id} className="hover:bg-gray-50">
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <div className="text-sm font-medium text-gray-900">
-                                {opportunity.title}
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <div className="text-sm text-gray-900">
-                                {opportunity.company}
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <div className="text-sm text-gray-900">
-                                {opportunity.location}
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">
-                                {opportunity.type}
-                              </span>
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                              {formatDate(opportunity.deadline)}
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                              <div className="flex space-x-2">
-                                <button
-                                  onClick={() => viewApplications(opportunity._id)}
-                                  className="text-primary-600 hover:text-primary-900"
-                                  title="View Applications"
-                                >
-                                  <Users className="w-4 h-4" />
-                                </button>
-                                <button
-                                  onClick={() => openEditModal(opportunity)}
-                                  className="text-indigo-600 hover:text-indigo-900"
-                                  title="Edit"
-                                >
-                                  <Edit className="w-4 h-4" />
-                                </button>
-                                <button
-                                  onClick={() => handleDeleteOpportunity(opportunity._id)}
-                                  className="text-red-600 hover:text-red-900"
-                                  title="Delete"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Applications Modal */}
-          <Modal
-            isOpen={isApplicationsModalOpen}
-            onClose={() => setIsApplicationsModalOpen(false)}
-            size="lg"
-            title="Applications"
-          >
-            <div className="space-y-4">
-              {selectedApplications.length > 0 ? (
-                selectedApplications.map((application) => (
-                  <div key={application._id} className="border rounded-lg p-4">
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <h4 className="font-medium text-gray-900">{application.user?.name}</h4>
-                        <p className="text-sm text-gray-600">{application.user?.email}</p>
-                        <p className="text-xs text-gray-500 mt-1">
-                          Applied: {formatDate(application.createdAt)}
-                        </p>
-                      </div>
-                      <span className={`px-2 py-1 text-xs font-semibold rounded-full ${
-                        application.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
-                        application.status === 'accepted' ? 'bg-green-100 text-green-800' :
-                        application.status === 'rejected' ? 'bg-red-100 text-red-800' :
-                        'bg-gray-100 text-gray-800'
-                      }`}>
-                        {application.status}
-                      </span>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <p className="text-center text-gray-500 py-8">No applications yet</p>
-              )}
-            </div>
-          </Modal>
-
-          {/* Create Modal */}
-          <Modal
-            isOpen={isCreateModalOpen}
-            onClose={() => setIsCreateModalOpen(false)}
-            size="xl"
-            title="Create New Opportunity"
-          >
-            <OpportunityForm />
-            <ModalFooter>
-              <button
-                onClick={() => setIsCreateModalOpen(false)}
-                className="btn btn-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleCreateOpportunity}
-                disabled={creating}
-                className="btn btn-primary disabled:opacity-50"
-              >
-                {creating ? 'Creating...' : 'Create Opportunity'}
-              </button>
-            </ModalFooter>
-          </Modal>
-
-          {/* Edit Modal */}
-          <Modal
-            isOpen={isEditModalOpen}
-            onClose={() => setIsEditModalOpen(false)}
-            size="xl"
-            title="Edit Opportunity"
-          >
-            <OpportunityForm isEdit />
-            <ModalFooter>
-              <button
-                onClick={() => setIsEditModalOpen(false)}
-                className="btn btn-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleEditOpportunity}
-                disabled={updating}
-                className="btn btn-primary disabled:opacity-50"
-              >
-                {updating ? 'Updating...' : 'Update Opportunity'}
-              </button>
-            </ModalFooter>
-          </Modal>
+      <header className="bg-gray-900 text-white">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+          <span className="font-bold inline-flex items-center gap-2"><ShieldCheck className="w-5 h-5" />OpportunityHub Admin</span>
+          <span className="flex items-center gap-4 text-sm">
+            <span className="hidden sm:inline text-gray-300">{admin.name}</span>
+            <button onClick={logout} className="inline-flex items-center gap-1 hover:text-gray-300"><LogOut className="w-4 h-4" />Logout</button>
+          </span>
         </div>
+      </header>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900">{VIEWS.find((v) => v.id === view)?.name}</h1>
+            <p className="mt-1 text-gray-500">Review and manage opportunities.</p>
+          </div>
+          <button className="btn btn-primary inline-flex items-center gap-2" onClick={() => openDialog('create', null)}>
+            <Plus className="w-4 h-4" />Add opportunity
+          </button>
+        </div>
+
+        <div className="border-b border-gray-200 mb-6">
+          <nav className="-mb-px flex gap-6 overflow-x-auto">
+            {VIEWS.map(({ id, name, icon: Icon, key }) => (
+              <button key={id} onClick={() => openView(id)}
+                className={`py-3 border-b-2 text-sm font-medium whitespace-nowrap inline-flex items-center gap-2 ${
+                  view === id ? 'border-primary-500 text-primary-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+                <Icon className="w-4 h-4" />{name}
+                {key === 'pending' && stats?.pending > 0 && (
+                  <span className="bg-yellow-100 text-yellow-800 text-xs rounded-full px-2">{stats.pending}</span>
+                )}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        {!dialog && banner}
+
+        {view === 'accounts' ? <AdminAccounts /> : view === 'dashboard' ? (
+          !stats ? (loading && <LoadingSpinner />) : (
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+              {CARDS.map(({ id, card, key, color, icon: Icon }) => (
+                <button key={key} onClick={() => openView(id)} className="card card-hover text-left flex items-center gap-3">
+                  <span className={`p-3 rounded-lg ${color} flex-shrink-0`}><Icon className="h-5 w-5 text-white" /></span>
+                  <span>
+                    <span className="block text-xs text-gray-500 font-medium">{card}</span>
+                    <span className="block text-2xl font-bold text-gray-900">{stats[key]}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )
+        ) : (
+          <>
+            <form className="flex flex-col sm:flex-row gap-3 mb-4"
+              onSubmit={(e) => { e.preventDefault(); setPage(1); setSearch(searchText); }}>
+              <input value={searchText} onChange={(e) => setSearchText(e.target.value)} className="input-field sm:flex-1"
+                placeholder="Search title, company, location or link" aria-label="Search" />
+              <select value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}
+                className="input-field sm:w-48" aria-label="Category">
+                <option value="">All categories</option>
+                {['Job', 'Internship', 'Event', 'Training', 'Scholarship'].map((c) => <option key={c}>{c}</option>)}
+              </select>
+              <button type="submit" className="btn btn-secondary inline-flex items-center justify-center gap-2"><Search className="w-4 h-4" />Search</button>
+            </form>
+
+            {loading ? <LoadingSpinner /> : result.opportunities.length === 0 ? (
+              <div className="card text-center py-12 text-gray-500">Nothing here.</div>
+            ) : (
+              <div className="space-y-4">
+                <p className="text-sm text-gray-400">{result.total} found</p>
+                {result.opportunities.map((opp) => (
+                  <article key={opp._id} className="card">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-gray-900 break-words">{opp.title || 'No title yet'}</h3>
+                        <p className="text-sm text-gray-600">{opp.organization || 'No company yet'}</p>
+                      </div>
+                      <div className="flex gap-2">
+                        {opp.deadline && new Date(opp.deadline) < new Date() && (
+                          <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-purple-100 text-purple-800">Expired</span>
+                        )}
+                        <StatusBadge status={opp.status} />
+                      </div>
+                    </div>
+                    <Details opp={opp} />
+                    {actions(opp)}
+                  </article>
+                ))}
+              </div>
+            )}
+            {result.totalPages > 1 && (
+              <div className="mt-6"><Pagination currentPage={page} totalPages={result.totalPages} onPageChange={setPage} /></div>
+            )}
+          </>
+        )}
+
+        <Modal isOpen={dialog?.kind === 'view'} onClose={close} size="xl" title={dialog?.opp?.title || 'Opportunity'}>
+          {dialog?.kind === 'view' && (
+            <>
+              <p className="text-sm text-gray-600 flex items-center gap-2">{dialog.opp.organization}<StatusBadge status={dialog.opp.status} /></p>
+              <Details opp={dialog.opp} full />
+              <h4 className="mt-5 mb-2 text-sm font-semibold text-gray-900">Applications ({applications.length})</h4>
+              {applications.map((a) => (
+                <p key={a._id} className="text-sm text-gray-600">{a.user?.name} · {a.user?.email} · {formatDate(a.createdAt)}</p>
+              ))}
+            </>
+          )}
+        </Modal>
+
+        <Modal isOpen={dialog?.kind === 'edit' || dialog?.kind === 'create'} onClose={close} size="xl"
+          title={dialog?.kind === 'create' ? 'Add opportunity' : 'Edit details'}>
+          {(dialog?.kind === 'edit' || dialog?.kind === 'create') && (
+            <>
+              {banner}
+              {dialog.kind === 'create' && <p className="text-sm text-gray-500 mb-3">Published immediately. Fill in title, company, location, category, deadline and description.</p>}
+              <OpportunityForm
+                initial={dialog.opp || undefined}
+                busy={busy}
+                onCancel={close}
+                submitLabel={dialog.kind === 'create' ? 'Publish' : 'Save changes'}
+                onSubmit={(body) => run(
+                  () => (dialog.kind === 'create' ? adminService.create(body) : adminService.update(dialog.opp._id, body)),
+                  dialog.kind === 'create' ? 'Opportunity published.' : 'Details saved.'
+                )}
+              />
+            </>
+          )}
+        </Modal>
+
+        <Modal isOpen={!!confirm} onClose={close} title={confirm?.title}>
+          {confirm && (
+            <form onSubmit={(e) => { e.preventDefault(); run(() => confirm.action(dialog.opp), confirm.done); }}>
+              {banner}
+              <p className="text-sm font-medium text-gray-900 break-words">{dialog.opp.title || dialog.opp.sourceUrl}</p>
+              <p className="text-sm text-gray-500 mt-1">{confirm.text}</p>
+              {confirm.field && (
+                <label className="block mt-4 text-sm font-medium text-gray-700">
+                  {confirm.field}
+                  <input autoFocus value={input} onChange={(e) => setInput(e.target.value)} required={confirm.required}
+                    maxLength={500} className="mt-1 input-field" />
+                </label>
+              )}
+              <div className="flex justify-end gap-3 mt-5">
+                <button type="button" onClick={close} className="btn btn-secondary">Cancel</button>
+                <button type="submit" disabled={busy} className={`btn ${confirm.style} disabled:opacity-50`}>
+                  {busy ? 'Please wait...' : confirm.label}
+                </button>
+              </div>
+            </form>
+          )}
+        </Modal>
       </div>
     </div>
   );

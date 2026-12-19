@@ -14,7 +14,8 @@ import ResetPassword from './pages/auth/ResetPassword';
 import Dashboard from './pages/Dashboard';
 import Opportunities from './pages/Opportunities';
 import Profile from './pages/Profile';
-import Admin from './pages/Admin';
+import AdminArea from './components/AdminArea';
+import SubmitOpportunity from './pages/SubmitOpportunity';
 
 function App() {
   return (
@@ -84,14 +85,16 @@ function App() {
               }
             />
             <Route
-              path="/admin"
+              path="/submit"
               element={
-                <ProtectedRoute adminOnly>
+                <ProtectedRoute>
                   <Navbar />
-                  <Admin />
+                  <SubmitOpportunity />
                 </ProtectedRoute>
               }
             />
+            {/* Admin portal: its own sign-in, see components/AdminArea */}
+            <Route path="/admin/*" element={<AdminArea />} />
             
             {/* Default redirect */}
             <Route path="/" element={<Navigate to="/dashboard" replace />} />

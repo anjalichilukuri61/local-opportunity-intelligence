@@ -1,6 +1,7 @@
 const cron = require("node-cron");
 const Opportunity = require("../models/opportunity");
 const User = require("../models/User");
+const { PUBLIC } = require("../utils/visibility");
 const sendEmail = require("../utils/sendEmail");
 
 // Cron job runs every day at 8 AM
@@ -12,6 +13,7 @@ cron.schedule("0 8 * * *", async () => {
 
         // Find opportunities expiring tomorrow
         const opportunities = await Opportunity.find({
+            ...PUBLIC,
             deadline: {
                 $gte: today,
                 $lte: tomorrow

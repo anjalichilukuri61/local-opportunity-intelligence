@@ -16,13 +16,20 @@ const {
   getClosingSoonOpportunities,
 } = require("../controllers/opportunityController");
 
+const { submitOpportunity, getMySubmissions } = require("../controllers/submissionController");
+
 const authMiddleware = require("../middleware/authMiddleware");
-const roleMiddleware = require("../middleware/roleMiddleware");
+const adminAuth = require("../middleware/adminAuth");
 
 
 
 // Admin creates opportunity
-router.post("/", authMiddleware, roleMiddleware("admin"), createOpportunity);
+router.post("/", adminAuth, createOpportunity);
+
+
+// Any signed-in user can suggest one; it stays hidden until approved
+router.post("/submit", authMiddleware, submitOpportunity);
+router.get("/my-submissions", authMiddleware, getMySubmissions);
 
 
 // All users can view opportunities
@@ -34,7 +41,7 @@ router.get("/location/:location", getOpportunitiesByLocation);
 
 
 // Admin delete
-router.delete("/:id", authMiddleware, roleMiddleware("admin"), deleteOpportunity);
+router.delete("/:id", adminAuth, deleteOpportunity);
 
 router.post("/save/:id", authMiddleware, saveOpportunity);
 

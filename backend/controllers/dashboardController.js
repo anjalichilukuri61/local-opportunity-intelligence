@@ -1,6 +1,7 @@
 const Bookmark = require("../models/Bookmark");
 const Application = require("../models/application");
 const Opportunity = require("../models/opportunity");
+const { PUBLIC } = require("../utils/visibility");
 
 exports.getDashboard = async (req, res) => {
     try {
@@ -18,7 +19,7 @@ exports.getDashboard = async (req, res) => {
         });
 
         // latest opportunities
-        const latestOpportunities = await Opportunity.find()
+        const latestOpportunities = await Opportunity.find(PUBLIC)
             .sort({ createdAt: -1 })
             .limit(5);
 

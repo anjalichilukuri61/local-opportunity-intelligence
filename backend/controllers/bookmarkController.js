@@ -1,9 +1,15 @@
 const Bookmark = require("../models/Bookmark");
+const Opportunity = require("../models/opportunity");
+const { PUBLIC } = require("../utils/visibility");
 
 
 // Save opportunity
 exports.saveOpportunity = async (req, res) => {
     try {
+
+        if (!(await Opportunity.exists({ _id: req.params.id, ...PUBLIC }))) {
+            return res.status(404).json({ message: "Opportunity not found" });
+        }
 
         const bookmark = await Bookmark.create({
             user: req.user.id,
@@ -26,9 +32,10 @@ exports.getSavedOpportunities = async (req, res) => {
 
         const bookmarks = await Bookmark.find({
             user: req.user.id
-        }).populate("opportunity");
+        }).populate({ path: "opportunity", match: PUBLIC });
 
-        res.json(bookmarks);
+        // Posts that are no longer published come back empty and are left out
+        res.json(bookmarks.filter((b) => b.opportunity));
 
     } catch (error) {
 

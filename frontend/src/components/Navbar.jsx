@@ -3,7 +3,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
   Menu, X, Home, Briefcase, User,
-  LogOut, ShieldCheck, Search, Bell
+  LogOut, Search, Bell, PlusCircle
 } from 'lucide-react';
 
 const Navbar = () => {
@@ -47,11 +47,9 @@ const Navbar = () => {
   const navigation = [
     { name: 'Dashboard',     href: '/dashboard',     icon: Home     },
     { name: 'Opportunities', href: '/opportunities', icon: Briefcase },
+    { name: 'Submit',        href: '/submit',        icon: PlusCircle },
     { name: 'Profile',       href: '/profile',       icon: User     },
   ];
-  if (user?.role === 'admin') {
-    navigation.push({ name: 'Admin', href: '/admin', icon: ShieldCheck });
-  }
 
   if (!isAuthenticated) return null;
 

@@ -4,6 +4,7 @@ dotenv.config(); // ← MUST be before everything else
 const express = require("express");
 const cors = require("cors");
 const connectDB = require("./config/db");
+const migrateStatus = require("./utils/migrateStatus");
 const authRoutes = require("./routes/authRoutes");
 const opportunityRoutes = require("./routes/opportunityRoutes");
 const adminRoutes = require("./routes/adminRoutes");
@@ -16,9 +17,13 @@ require("./cron/deadlineCron");
 require("./cron/fetchScheduler");
 
 const app = express();
+// Behind Render's proxy: use the visitor's address for login rate limiting
+app.set("trust proxy", 1);
 
 // Connect database
-connectDB();
+connectDB()
+  .then(migrateStatus)
+  .catch((error) => console.error("Status migration failed:", error.message));
 
 // Middleware
 app.use(cors());

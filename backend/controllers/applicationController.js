@@ -1,12 +1,16 @@
 const Application  = require("../models/application");
 const Opportunity  = require("../models/opportunity");
 const User         = require("../models/User");
+const { PUBLIC }   = require("../utils/visibility");
 const sendEmail    = require("../utils/sendEmail");
 const { applicationConfirmationEmail } = require("../utils/emailTemplates");
 
 // ── Apply for opportunity ─────────────────────────────────────
 exports.applyForOpportunity = async (req, res) => {
   try {
+    if (!(await Opportunity.exists({ _id: req.params.id, ...PUBLIC })))
+      return res.status(404).json({ message: "Opportunity not found" });
+
     // Check if already applied
     const existing = await Application.findOne({
       user:        req.user.id,
@@ -49,9 +53,9 @@ exports.applyForOpportunity = async (req, res) => {
 exports.getMyApplications = async (req, res) => {
   try {
     const applications = await Application.find({ user: req.user.id })
-      .populate("opportunity")
+      .populate({ path: "opportunity", match: PUBLIC })
       .sort({ createdAt: -1 });
-    res.json(applications);
+    res.json(applications.filter((a) => a.opportunity));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

@@ -2,26 +2,30 @@ const Opportunity = require("../models/opportunity");
 const User = require("../models/User");
 const Application = require("../models/application");
 const Bookmark = require("../models/Bookmark");
+const { PUBLIC } = require("../utils/visibility");
+const { cleanInput, InputError } = require("../utils/opportunityInput");
 
 // ── Create opportunity ────────────────────────────────────────
 exports.createOpportunity = async (req, res) => {
   try {
-    const {
-      title, description, location, category,
-      organization, deadline, latitude, longitude,
-    } = req.body;
+    const { latitude, longitude } = req.body;
 
     const opportunity = await Opportunity.create({
-      title, description, location, category, organization, deadline,
+      ...cleanInput(req.body),
+      status: "APPROVED",
+      reviewedBy: req.user.id,
+      reviewedAt: new Date(),
       coordinates: {
         type: "Point",
         coordinates: [parseFloat(longitude) || 0, parseFloat(latitude) || 0],
       },
-      createdBy: req.user.id,
     });
 
     res.status(201).json(opportunity);
   } catch (error) {
+    if (error instanceof InputError || error.name === "ValidationError") {
+      return res.status(400).json({ message: error.message });
+    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -49,7 +53,7 @@ exports.getOpportunities = async (req, res) => {
     if (cityMatch) filters.push({ location: cityMatch });
     if (type) filters.push({ category: new RegExp(`^${escapeRegex(type)}$`, "i") });
 
-    const query = filters.length ? { $and: filters } : {};
+    const query = filters.length ? { ...PUBLIC, $and: filters } : { ...PUBLIC };
 
     const opportunities = await Opportunity.find(query)
       .sort({ createdAt: -1 })
@@ -77,6 +81,7 @@ exports.getOpportunitiesByLocation = async (req, res) => {
     const skip  = (page - 1) * limit;
 
     const query = {
+      ...PUBLIC,
       location: { $regex: req.params.location || req.query.location, $options: "i" },
     };
 
@@ -102,6 +107,7 @@ exports.getOpportunitiesByType = async (req, res) => {
 
     const typeValue = req.params.type || req.query.type;
     const query = {
+      ...PUBLIC,
       $or: [
         { category: { $regex: typeValue, $options: "i" } },
         { type:     { $regex: typeValue, $options: "i" } },
@@ -130,6 +136,7 @@ exports.searchOpportunities = async (req, res) => {
     const keyword = req.query.keyword || req.params.keyword || "";
 
     const query = {
+      ...PUBLIC,
       $or: [
         { title:        { $regex: keyword, $options: "i" } },
         { description:  { $regex: keyword, $options: "i" } },
@@ -168,6 +175,9 @@ exports.saveOpportunity = async (req, res) => {
   try {
     const user = await User.findById(req.user.id);
     const opportunityId = req.params.id;
+    if (!(await Opportunity.exists({ _id: opportunityId, ...PUBLIC }))) {
+      return res.status(404).json({ message: "Opportunity not found" });
+    }
     if (user.savedOpportunities.includes(opportunityId)) {
       return res.status(400).json({ message: "Opportunity already saved" });
     }
@@ -182,7 +192,7 @@ exports.saveOpportunity = async (req, res) => {
 // ── Get saved opportunities ───────────────────────────────────
 exports.getSavedOpportunities = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).populate("savedOpportunities");
+    const user = await User.findById(req.user.id).populate({ path: "savedOpportunities", match: PUBLIC });
     res.json(user.savedOpportunities);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -201,6 +211,7 @@ exports.getNearbyOpportunities = async (req, res) => {
     const radiusInMeters = parseFloat(radius) * 1000;
 
     const opportunities = await Opportunity.find({
+      ...PUBLIC,
       coordinates: {
         $near: {
           $geometry: {
@@ -253,6 +264,7 @@ exports.getTrendingOpportunities = async (req, res) => {
 
     // Only opportunities with activity, and only those not yet expired
     const active = await Opportunity.find({
+      ...PUBLIC,
       _id: { $in: [...scores.keys()] },
       deadline: { $gte: now },
     });
@@ -284,6 +296,7 @@ exports.getClosingSoonOpportunities = async (req, res) => {
     const startOfDay = (day) => new Date(day * DAY_MS + offsetMs);
 
     const opportunities = await Opportunity.find({
+      ...PUBLIC,
       deadline: {
         $gte: startOfDay(today + 1),
         $lt:  startOfDay(today + CLOSING_SOON_DAYS + 1),
@@ -351,11 +364,11 @@ exports.getRecommendedOpportunities = async (req, res) => {
     }
 
     let opportunities = locationFilters.length
-      ? await Opportunity.find({ $or: locationFilters }).sort({ createdAt: -1 }).limit(50)
+      ? await Opportunity.find({ ...PUBLIC, $or: locationFilters }).sort({ createdAt: -1 }).limit(50)
       : [];
 
     // Nothing for this location: recommend by interests instead
-    let query = {};
+    let query = { ...PUBLIC };
 
     // Filter by user interests → categories
     if (opportunities.length === 0 && userInterests.length > 0) {
@@ -375,7 +388,7 @@ exports.getRecommendedOpportunities = async (req, res) => {
 
     // Fallback: if no results, return recent opportunities
     if (opportunities.length === 0) {
-      opportunities = await Opportunity.find()
+      opportunities = await Opportunity.find(PUBLIC)
         .sort({ createdAt: -1 })
         .limit(20);
     }

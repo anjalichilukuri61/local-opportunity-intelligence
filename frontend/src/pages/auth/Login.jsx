@@ -192,6 +192,12 @@ const Login = () => {
               )}
             </button>
           </div>
+
+          <p className="text-center text-sm">
+            <Link to="/admin/login" className="font-medium text-primary-600 hover:text-primary-500">
+              Sign in as admin
+            </Link>
+          </p>
         </form>
       </div>
     </div>
