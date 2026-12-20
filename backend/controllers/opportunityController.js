@@ -302,7 +302,6 @@ exports.getClosingSoonOpportunities = async (req, res) => {
         $lt:  startOfDay(today + CLOSING_SOON_DAYS + 1),
       },
     })
-      .select("title organization location category deadline sourceUrl")
       .sort({ deadline: 1 })
       .lean();
 

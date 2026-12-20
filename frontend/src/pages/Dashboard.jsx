@@ -209,40 +209,31 @@ const Dashboard = () => {
 
   // ── Closing Soon Tab ───────────────────────────────────────
   const renderClosing = () => (
-    <div id="deadlines" className="card">
-      <div className="mb-4">
-        <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+    <div id="deadlines">
+      <div className="mb-6">
+        <h2 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
           <Bell className="w-5 h-5 text-red-500" /> Closing Soon
-        </h3>
+        </h2>
         <p className="text-sm text-gray-500">Deadlines from tomorrow to the next 7 days</p>
       </div>
       {loadingClosing && !closingSoon ? <LoadingSpinner /> :
         closingError ? (
           <p className="text-center py-6 text-sm text-red-600">Could not load closing opportunities.</p>
         ) : closingSoon?.length > 0 ? (
-          <div className="space-y-2 max-h-96 overflow-y-auto">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {closingSoon.map((opp) => (
-              <div key={opp._id} className="flex items-center justify-between gap-4 p-3 bg-red-50 rounded-lg">
-                <div className="min-w-0">
-                  {opp.sourceUrl?.startsWith('http') ? (
-                    <a href={opp.sourceUrl} target="_blank" rel="noopener noreferrer"
-                      className="font-medium text-gray-900 text-sm hover:underline">{opp.title}</a>
-                  ) : (
-                    <p className="font-medium text-gray-900 text-sm">{opp.title}</p>
-                  )}
-                  <p className="text-xs text-gray-500">{opp.organization} · {opp.location}</p>
-                </div>
-                <div className="text-right flex-shrink-0">
-                  <p className="text-sm font-semibold text-red-600">
-                    {opp.daysLeft === 1 ? 'Expires Tomorrow' : `Expires in ${opp.daysLeft} Days`}
-                  </p>
-                  <p className="text-xs text-gray-500">{formatDate(opp.deadline)}</p>
-                </div>
+              <div key={opp._id} className="grid grid-rows-[auto_1fr] gap-2">
+                <p className="text-sm font-semibold text-red-600">
+                  {opp.daysLeft === 1 ? 'Expires Tomorrow' : `Expires in ${opp.daysLeft} Days`}
+                </p>
+                <OpportunityCard opportunity={opp}
+                  onBookmarkChange={handleBookmarkChange}
+                  onApplicationChange={handleApplicationChange} />
               </div>
             ))}
           </div>
         ) : (
-          <div className="text-center py-8">
+          <div className="text-center py-16 card">
             <Calendar className="mx-auto h-10 w-10 text-gray-300 mb-3" />
             <p className="text-gray-500 font-medium">Nothing is closing soon</p>
             <p className="text-sm text-gray-400 mt-1">No opportunities have a deadline in the next 7 days</p>
