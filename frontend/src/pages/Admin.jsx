@@ -44,6 +44,17 @@ const changedFields = (opp) => Object.entries(opp.extraction?.fields || {})
     return flat(value) !== flat(now);
   });
 
+// What must be filled in before Approve is allowed (the server checks this too)
+const REQUIRED = [
+  ['organization', 'Company name'], ['sourceUrl', 'Job link'], ['category', 'Category'], ['location', 'Location'],
+  ['title', 'Title'], ['description', 'Description'], ['deadline', 'Deadline'],
+];
+const approvalProblems = (opp) => {
+  const problems = REQUIRED.filter(([field]) => !String(opp[field] || '').trim()).map(([, label]) => label);
+  if (opp.deadline && new Date(opp.deadline) < new Date()) problems.push('Deadline (already passed)');
+  return problems;
+};
+
 const LinkValue = ({ url }) => (isLink(url)
   ? <a href={url} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:underline break-all">{url}</a>
   : url || null);
@@ -185,6 +196,7 @@ const Admin = () => {
 
   const actions = (opp) => {
     const own = opp.submittedBy?.email?.toLowerCase() === admin.email;
+    const missing = opp.status !== 'APPROVED' ? approvalProblems(opp) : [];
     const button = 'inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-medium border';
     return (
       <div className="flex flex-wrap gap-2 mt-4 pt-3 border-t border-gray-100">
@@ -196,7 +208,8 @@ const Admin = () => {
           </a>
         )}
         {opp.status !== 'APPROVED' && (
-          <button disabled={own} title={own ? 'Another admin must approve your own submission' : undefined}
+          <button disabled={own || missing.length > 0}
+            title={own ? 'Another admin must approve your own submission' : missing.length ? 'Fill in the required details first (Edit)' : undefined}
             className={`${button} border-green-600 bg-green-600 text-white disabled:opacity-40 disabled:cursor-not-allowed`}
             onClick={() => openDialog('approve', opp)}><CheckCircle className="w-4 h-4" />Approve</button>
         )}
@@ -210,6 +223,9 @@ const Admin = () => {
         )}
         {['manual', 'user'].includes(opp.source) && (
           <button className={`${button} border-red-300 text-red-700`} onClick={() => openDialog('delete', opp)}><Trash2 className="w-4 h-4" />Delete</button>
+        )}
+        {missing.length > 0 && (
+          <p className="w-full text-sm text-amber-700">Required before approval: {missing.join(', ')}. Use Edit to add them.</p>
         )}
       </div>
     );

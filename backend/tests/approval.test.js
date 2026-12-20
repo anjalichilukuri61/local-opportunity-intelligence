@@ -178,6 +178,18 @@ test("incomplete or expired submissions must be fixed before approval", async ()
   assert.strictEqual((await api("PATCH", `${url}/approve`, admin)).status, 200);
 });
 
+test("company, link, category and location are each needed for approval", async () => {
+  for (const field of ["organization", "sourceUrl", "category", "location"]) {
+    const data = { ...details(), sourceUrl: `https://acme.test/need/${field}`, status: "PENDING" };
+    data.title = `Needs ${field}`;
+    delete data[field];
+    const { _id } = await Opportunity.create(data);
+    const res = await api("PATCH", `/api/admin/opportunities/${_id}/approve`, admin);
+    assert.strictEqual(res.status, 400, field);
+    await Opportunity.deleteOne({ _id });
+  }
+});
+
 test("an admin cannot approve what their own user account sent in; another admin can", async () => {
   const { body } = await api("POST", "/api/opportunities/submit", twin, { ...details(), sourceUrl: "https://acme.test/job/3" });
   const url = `/api/admin/opportunities/${body._id}/approve`;

@@ -177,6 +177,8 @@ exports.approve = async (req, res) => {
     }
 
     const problems = publishProblems(opp);
+    // A submission is checked against its source, so it cannot be approved without one
+    if (!opp.sourceUrl) problems.unshift("link is missing");
     if (problems.length) {
       return res.status(400).json({ message: `Edit the details first: ${problems.join(", ")}` });
     }
