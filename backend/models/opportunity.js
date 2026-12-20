@@ -3,6 +3,8 @@ const { urlKey } = require("../utils/urlKey");
 
 const CATEGORIES = ["Job", "Internship", "Scholarship", "Training", "Event"];
 const STATUSES = ["PENDING", "APPROVED", "REJECTED", "DUPLICATE"];
+const WORK_MODES = ["Remote", "Hybrid", "On-site"];
+const JOB_TYPES = ["Full-time", "Internship", "Part-time", "Contract"];
 
 // A submission may be incomplete while it waits for review; a published one may not.
 function requiredWhenPublished() {
@@ -36,6 +38,14 @@ const opportunitySchema = new mongoose.Schema(
     skills:      { type: [String], default: [] },
     eligibility: { type: String, default: "" },
 
+    // Optional details; older records simply do not have them
+    workMode:    { type: String, enum: ["", ...WORK_MODES], default: "" },
+    jobType:     { type: String, enum: ["", ...JOB_TYPES], default: "" },
+    experience:  { type: String, default: "" },
+    applyUrl:    { type: String, default: "" },
+    // What was read from the link before the person edited it (admin only)
+    extraction:  { type: mongoose.Schema.Types.Mixed, select: false },
+
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     sourceUrl: { type: String, default: null },
     urlKey:    { type: String, index: true },
@@ -67,5 +77,7 @@ const Opportunity =
 
 Opportunity.CATEGORIES = CATEGORIES;
 Opportunity.STATUSES = STATUSES;
+Opportunity.WORK_MODES = WORK_MODES;
+Opportunity.JOB_TYPES = JOB_TYPES;
 
 module.exports = Opportunity;

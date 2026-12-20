@@ -38,7 +38,7 @@ const OpportunityCard = ({ opportunity, onBookmarkChange, onApplicationChange })
   const deadline = opportunity.deadline || opportunity.date || null;
   const desc     = trunc(opportunity.description || '', 100);
 
-  const rawLink  = opportunity.sourceUrl || opportunity.url || '';
+  const rawLink  = opportunity.applyUrl || opportunity.sourceUrl || opportunity.url || '';
   const link     = rawLink.startsWith('http')
     ? rawLink
     : `https://www.google.com/search?q=${encodeURIComponent(c(opportunity.title || '') + ' ' + c(opportunity.organization || ''))}`;

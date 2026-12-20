@@ -1,11 +1,11 @@
 // Validates the fields a person may type. Anything not listed here (status,
 // reviewer, submitter...) is ignored, so it cannot be set through a request.
 const Opportunity = require("../models/opportunity");
-const { parseHttpUrl } = require("./urlKey");
+const { publicUrl } = require("./safeFetch");
 
 const TEXT_LIMITS = {
   title: 200, organization: 200, location: 200,
-  description: 5000, stipend: 100, eligibility: 1000,
+  description: 5000, stipend: 100, eligibility: 1000, experience: 200,
 };
 
 class InputError extends Error {}
@@ -24,6 +24,12 @@ const cleanInput = (body = {}) => {
     data.category = body.category;
   }
 
+  for (const [field, values] of [["workMode", Opportunity.WORK_MODES], ["jobType", Opportunity.JOB_TYPES]]) {
+    if (body[field] === undefined) continue;
+    if (body[field] !== "" && !values.includes(body[field])) throw new InputError(`Unknown ${field}`);
+    data[field] = body[field];
+  }
+
   if (body.deadline !== undefined && body.deadline !== "") {
     const deadline = new Date(body.deadline);
     if (typeof body.deadline !== "string" || Number.isNaN(deadline.getTime())) {
@@ -38,9 +44,17 @@ const cleanInput = (body = {}) => {
   }
 
   if (body.sourceUrl !== undefined && body.sourceUrl !== "") {
-    const url = parseHttpUrl(body.sourceUrl);
-    if (!url || url.href.length > 2000) throw new InputError("Enter a valid http or https link");
+    const url = publicUrl(body.sourceUrl);
+    if (!url || url.href.length > 2000) throw new InputError("Enter a valid public http or https link");
     data.sourceUrl = url.href;
+  }
+
+  if (body.applyUrl !== undefined) {
+    const url = body.applyUrl === "" ? null : publicUrl(body.applyUrl);
+    if (body.applyUrl !== "" && (!url || url.href.length > 2000)) {
+      throw new InputError("Enter a valid public application link");
+    }
+    data.applyUrl = url ? url.href : "";
   }
 
   return data;

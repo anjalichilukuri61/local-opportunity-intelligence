@@ -1,6 +1,7 @@
 const Opportunity = require("../models/opportunity");
 const { cleanInput, InputError } = require("../utils/opportunityInput");
 const { urlKey } = require("../utils/urlKey");
+const extractionCache = require("../utils/extractionCache");
 
 const MAX_PENDING_PER_USER = 20;
 
@@ -31,6 +32,7 @@ exports.submitOpportunity = async (req, res) => {
       submittedBy: userId,
       submittedAt: new Date(),
       createdBy: userId,
+      extraction: extractionCache.get(userId, key),
     });
 
     res.status(201).json({
@@ -38,7 +40,7 @@ exports.submitOpportunity = async (req, res) => {
       status: created.status,
       message: original
         ? "This link has already been shared, so it was recorded as a duplicate."
-        : "Submitted. It will appear after an admin approves it.",
+        : "Your opportunity has been submitted successfully and is waiting for admin approval.",
     });
   } catch (error) {
     if (error instanceof InputError) return res.status(400).json({ message: error.message });

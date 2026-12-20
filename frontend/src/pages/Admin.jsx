@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Layers, Clock, CheckCircle, XCircle, Copy, CalendarX, LayoutDashboard,
-  Plus, Eye, Edit, Trash2, Search, AlertCircle, Briefcase, Users, LogOut, ShieldCheck,
+  Plus, Eye, Edit, Trash2, Search, AlertCircle, ExternalLink, Briefcase, Users, LogOut, ShieldCheck,
 } from 'lucide-react';
 import Modal from '../components/Modal';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -35,19 +35,32 @@ const Detail = ({ label, children }) => (
   </div>
 );
 
+// What the submitter changed from what was read from the link
+const changedFields = (opp) => Object.entries(opp.extraction?.fields || {})
+  .filter(([name, value]) => {
+    const now = name === 'deadline' ? opp.deadline?.slice(0, 10)
+      : name === 'skills' ? opp.skills?.join(', ') : opp[name];
+    const flat = (v) => String(v || '').replace(/\s*,\s*|\s+/g, ' ').trim();
+    return flat(value) !== flat(now);
+  });
+
+const LinkValue = ({ url }) => (isLink(url)
+  ? <a href={url} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:underline break-all">{url}</a>
+  : url || null);
+
 const Details = ({ opp, full }) => (
   <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
     <Detail label="Location">{opp.location}</Detail>
     <Detail label="Category">{opp.category}</Detail>
+    <Detail label="Work mode">{opp.workMode}</Detail>
+    <Detail label="Job type">{opp.jobType}</Detail>
+    <Detail label="Experience">{opp.experience}</Detail>
     <Detail label="Salary / stipend">{opp.stipend}</Detail>
     <Detail label="Deadline">{opp.deadline && formatDate(opp.deadline)}</Detail>
     <Detail label="Skills">{opp.skills?.join(', ')}</Detail>
     <Detail label="Eligibility">{opp.eligibility}</Detail>
-    <Detail label="Source URL">
-      {isLink(opp.sourceUrl)
-        ? <a href={opp.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:underline break-all">{opp.sourceUrl}</a>
-        : opp.sourceUrl}
-    </Detail>
+    <Detail label="Source URL"><LinkValue url={opp.sourceUrl} /></Detail>
+    <Detail label="Application URL"><LinkValue url={opp.applyUrl} /></Detail>
     <Detail label="Submitted date">{formatDate(opp.submittedAt || opp.createdAt)}</Detail>
     <Detail label="Submitted by">
       {opp.submittedBy ? `${opp.submittedBy.name} (${opp.submittedBy.email})` : `Not user-submitted (${opp.source})`}
@@ -57,6 +70,18 @@ const Details = ({ opp, full }) => (
         {opp.description && <span className={full ? 'whitespace-pre-line' : 'line-clamp-3'}>{opp.description.replace(/<[^>]*>/g, ' ')}</span>}
       </Detail>
     </div>
+    {full && opp.extraction && (
+      <div className="sm:col-span-2">
+        <Detail label="Changed by the submitter (value read from the link)">
+          {changedFields(opp).length
+            ? changedFields(opp).map(([name, value]) => <span key={name} className="block line-clamp-2">{name}: {value}</span>)
+            : 'Nothing was changed'}
+        </Detail>
+      </div>
+    )}
+    {full && opp.extraction && opp.extraction.linkStatus !== 'ok' && (
+      <Detail label="Link when submitted">Could not be read ({opp.extraction.linkStatus})</Detail>
+    )}
     {opp.reviewedAt && (
       <Detail label="Last reviewed">{`${opp.reviewedBy?.name || 'Admin'} on ${formatDate(opp.reviewedAt)}`}</Detail>
     )}
@@ -81,6 +106,7 @@ const Admin = () => {
   const [dialog, setDialog] = useState(null);   // { kind, opp }
   const [input, setInput] = useState('');
   const [applications, setApplications] = useState([]);
+  const [check, setCheck] = useState(null); // { loading } | { source, apply, duplicates } | { error }
   const latest = useRef(0);
 
   const load = useCallback(async () => {
@@ -118,9 +144,15 @@ const Admin = () => {
     setInput(kind === 'duplicate' ? opp.duplicateOf?._id || '' : '');
     setMessage(null);
     setApplications([]);
+    setCheck(null);
     if (kind === 'view') {
       try { setApplications(await adminService.applications(opp._id)); } catch { /* details still show */ }
     }
+  };
+
+  const verify = async (opp) => {
+    setCheck({ loading: true });
+    try { setCheck(await adminService.verify(opp._id)); } catch (error) { setCheck({ error: errorText(error) }); }
   };
 
   const close = useCallback(() => setDialog(null), []);
@@ -158,6 +190,11 @@ const Admin = () => {
       <div className="flex flex-wrap gap-2 mt-4 pt-3 border-t border-gray-100">
         <button className={`${button} border-gray-300 text-gray-700`} onClick={() => openDialog('view', opp)}><Eye className="w-4 h-4" />View details</button>
         <button className={`${button} border-gray-300 text-gray-700`} onClick={() => openDialog('edit', opp)}><Edit className="w-4 h-4" />Edit</button>
+        {isLink(opp.sourceUrl) && (
+          <a href={opp.sourceUrl} target="_blank" rel="noopener noreferrer" className={`${button} border-gray-300 text-gray-700`}>
+            <ExternalLink className="w-4 h-4" />Open job page
+          </a>
+        )}
         {opp.status !== 'APPROVED' && (
           <button disabled={own} title={own ? 'Another admin must approve your own submission' : undefined}
             className={`${button} border-green-600 bg-green-600 text-white disabled:opacity-40 disabled:cursor-not-allowed`}
@@ -293,6 +330,23 @@ const Admin = () => {
             <>
               <p className="text-sm text-gray-600 flex items-center gap-2">{dialog.opp.organization}<StatusBadge status={dialog.opp.status} /></p>
               <Details opp={dialog.opp} full />
+              <button type="button" className="btn btn-secondary mt-4" disabled={check?.loading} onClick={() => verify(dialog.opp)}>
+                {check?.loading ? 'Checking...' : 'Check links and duplicates'}
+              </button>
+              {check && !check.loading && (
+                <div role="status" className="mt-2 text-sm text-gray-700 space-y-1">
+                  {check.error && <p className="text-red-700">{check.error}</p>}
+                  {[['Source link', check.source], ['Application link', check.apply]].map(([label, r]) => r && (
+                    <p key={label} className={r.status === 'ok' ? 'text-green-700' : 'text-red-700'}>{label}: {r.message}</p>
+                  ))}
+                  {check.duplicates?.map((m) => (
+                    <p key={m._id} className="text-amber-700">
+                      Possible duplicate ({m.sameLink ? 'same link' : 'same title and company'}): {m.title || 'untitled'}, {m.status}, ID {m._id}
+                    </p>
+                  ))}
+                  {check.duplicates?.length === 0 && <p>No duplicates found.</p>}
+                </div>
+              )}
               <h4 className="mt-5 mb-2 text-sm font-semibold text-gray-900">Applications ({applications.length})</h4>
               {applications.map((a) => (
                 <p key={a._id} className="text-sm text-gray-600">{a.user?.name} · {a.user?.email} · {formatDate(a.createdAt)}</p>
@@ -327,6 +381,14 @@ const Admin = () => {
               {banner}
               <p className="text-sm font-medium text-gray-900 break-words">{dialog.opp.title || dialog.opp.sourceUrl}</p>
               <p className="text-sm text-gray-500 mt-1">{confirm.text}</p>
+              {dialog.kind === 'approve' && (
+                <ul className="mt-3 list-disc list-inside text-sm text-gray-600">
+                  <li>I opened the job page, or verified the job another way.</li>
+                  <li>The details match the source.</li>
+                  <li>The application link works and is for this job.</li>
+                  <li>It does not look fake, misleading or expired.</li>
+                </ul>
+              )}
               {confirm.field && (
                 <label className="block mt-4 text-sm font-medium text-gray-700">
                   {confirm.field}

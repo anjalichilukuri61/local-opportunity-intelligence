@@ -25,6 +25,7 @@ router.delete("/users/:id", deleteUser);
 router.get("/stats", review.getStats);
 router.get("/opportunities", review.list);
 router.get("/opportunities/:id/applications", review.getApplications);
+router.get("/opportunities/:id/verify", review.verify);
 router.put("/opportunities/:id", review.update);
 router.patch("/opportunities/:id/approve", review.approve);
 router.patch("/opportunities/:id/reject", review.reject);

@@ -6,6 +6,7 @@ const adminService = {
   stats:        ()           => data(adminApi.get('/admin/stats')),
   list:         (params)     => data(adminApi.get('/admin/opportunities', { params })),
   applications: (id)         => data(adminApi.get(`/admin/opportunities/${id}/applications`)),
+  verify:       (id)         => data(adminApi.get(`/admin/opportunities/${id}/verify`)),
   create:       (body)       => data(adminApi.post('/opportunities', body)),
   update:       (id, body)   => data(adminApi.put(`/admin/opportunities/${id}`, body)),
   approve:      (id)         => data(adminApi.patch(`/admin/opportunities/${id}/approve`)),

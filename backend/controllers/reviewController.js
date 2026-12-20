@@ -5,10 +5,13 @@ const Application = require("../models/application");
 const Bookmark = require("../models/Bookmark");
 const User = require("../models/User");
 require("../models/Admin"); // reviewedBy refers to admin accounts
+const safeFetch = require("../utils/safeFetch");
+const { CLOSED } = require("../utils/extractJob");
+const { findDuplicates } = require("../utils/duplicates");
 const { PUBLIC } = require("../utils/visibility");
 const { cleanInput, publishProblems, InputError } = require("../utils/opportunityInput");
 
-const REVIEW_FIELDS = "+submittedBy +reviewedBy +reviewedAt +rejectionReason +duplicateOf";
+const REVIEW_FIELDS = "+submittedBy +reviewedBy +reviewedAt +rejectionReason +duplicateOf +extraction";
 
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -81,6 +84,33 @@ exports.list = async (req, res) => {
     ]);
 
     res.json({ opportunities, total, page, totalPages: Math.ceil(total / limit) });
+  } catch (error) {
+    fail(res, error);
+  }
+};
+
+// Opens the links from the server to help the admin. It cannot prove a job is genuine.
+const checkLink = async (link) => {
+  if (!link) return null;
+  try {
+    const { html, finalUrl } = await safeFetch.fetchPage(link);
+    const visible = html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ");
+    return CLOSED.test(visible)
+      ? { status: "closed", message: "The page loads but seems to say the job is closed.", finalUrl }
+      : { status: "ok", message: "The page loads. Read it to confirm the job is real and still open.", finalUrl };
+  } catch (error) {
+    return { status: error.code || "unreadable", message: error.message };
+  }
+};
+
+exports.verify = async (req, res) => {
+  try {
+    const opp = await load(req, res);
+    if (!opp) return;
+    const [source, apply, duplicates] = await Promise.all([
+      checkLink(opp.sourceUrl), checkLink(opp.applyUrl), findDuplicates(opp),
+    ]);
+    res.json({ source, apply, duplicates });
   } catch (error) {
     fail(res, error);
   }
