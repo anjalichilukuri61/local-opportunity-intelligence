@@ -32,7 +32,7 @@ exports.getSavedOpportunities = async (req, res) => {
 
         const bookmarks = await Bookmark.find({
             user: req.user.id
-        }).populate({ path: "opportunity", match: PUBLIC });
+        }).sort({ createdAt: 1, _id: 1 }).populate({ path: "opportunity", match: PUBLIC });
 
         // Posts that are no longer published come back empty and are left out
         res.json(bookmarks.filter((b) => b.opportunity));

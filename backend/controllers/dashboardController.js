@@ -8,20 +8,14 @@ exports.getDashboard = async (req, res) => {
 
         const userId = req.user.id;
 
-        // total saved opportunities
-        const savedCount = await Bookmark.countDocuments({
-            user: userId
-        });
-
-        // total applied opportunities
-        const appliedCount = await Application.countDocuments({
-            user: userId
-        });
-
-        // latest opportunities
-        const latestOpportunities = await Opportunity.find(PUBLIC)
-            .sort({ createdAt: -1 })
-            .limit(5);
+        const [savedCount, appliedCount, latestOpportunities] = await Promise.all([
+            // total saved opportunities
+            Bookmark.countDocuments({ user: userId }),
+            // total applied opportunities
+            Application.countDocuments({ user: userId }),
+            // latest opportunities
+            Opportunity.find(PUBLIC).sort({ createdAt: -1, _id: -1 }).limit(5),
+        ]);
 
         res.json({
             savedOpportunities: savedCount,

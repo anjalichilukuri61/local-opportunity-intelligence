@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useApi, useMutation } from '../hooks/useApi';
+import { invalidate } from '../utils/queryCache';
 import {
   Eye, EyeOff, User, Mail, Lock, AlertCircle,
   CheckCircle, MapPin, Star, Briefcase, Tag, X, Plus
@@ -113,6 +114,7 @@ const Profile = () => {
     const result = await updateProfile(profileData);
     if (result.success) {
       setSuccess('Profile updated successfully!');
+      invalidate('/opportunities/recommended', '/auth/profile'); // recommendations depend on the profile
       updateUser(result.data);
       refetch();
       setTimeout(() => setSuccess(''), 3000);
@@ -127,6 +129,7 @@ const Profile = () => {
     setSuccess('');
     const result = await updateProfile({ preferredLocation: city });
     if (result.success) {
+      invalidate('/opportunities/recommended', '/auth/profile');
       updateUser(result.data);
       setSuccess(`Location saved: ${city}. Your recommendations are updated.`);
       setTimeout(() => setSuccess(''), 3000);

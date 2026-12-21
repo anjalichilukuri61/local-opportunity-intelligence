@@ -1,35 +1,52 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import api from '../utils/axios';
+import { getEntry, isFresh, fetchQuery, STALE_MS } from '../utils/queryCache';
 
+// Data already loaded is shown at once; it is refreshed in the background once it is older
+// than staleTime. loading is true only when there is nothing to show yet.
 export const useApi = (url, options = {}) => {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const { staleTime = STALE_MS, ...requestOptions } = options;
+  const [data, setData] = useState(() => getEntry(url)?.data ?? null);
+  const [loading, setLoading] = useState(() => !getEntry(url));
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  const latest = useRef(0); // only the newest request may update the page
 
-  const fetchData = async () => {
+  const fetchData = async (force = false) => {
+    const id = ++latest.current;
+    if (getEntry(url)) setRefreshing(true); else setLoading(true);
     try {
-      setLoading(true);
-      const response = await api.get(url, options);
-      setData(response.data);
+      const result = await fetchQuery(url, () => api.get(url, requestOptions).then((res) => res.data), { force });
+      if (id !== latest.current) return;
+      setData(result);
       setError(null);
     } catch (err) {
-      setError(err.response?.data?.message || 'An error occurred');
+      if (id === latest.current) setError(err.response?.data?.message || 'An error occurred');
     } finally {
-      setLoading(false);
+      if (id === latest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 
   useEffect(() => {
-    if (url) {
-      fetchData();
+    if (!url) return undefined;
+    const entry = getEntry(url);
+    if (entry) {
+      setData(entry.data);
+      setLoading(false);
+      setError(null);
     }
+    if (!isFresh(entry, staleTime)) fetchData();
+    return () => { latest.current += 1; };
   }, [url]);
 
   const refetch = () => {
-    fetchData();
+    fetchData(true);
   };
 
-  return { data, loading, error, refetch };
+  return { data, loading, refreshing, error, refetch };
 };
 
 export const useMutation = (url, method = 'POST') => {

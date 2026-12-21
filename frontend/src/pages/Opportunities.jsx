@@ -7,6 +7,8 @@ import RecommendedSection from "../components/RecommendedSection";
 import LocationSelector from "../components/LocationSelector";
 import { Search } from 'lucide-react';
 import opportunityService from '../services/opportunityService';
+import { getEntry, isFresh, fetchQuery, STALE_MS } from '../utils/queryCache';
+import { rememberOpportunitiesSearch, useScrollRestore } from '../utils/pageState';
 
 // All category types matching DB values
 const TYPES = ['Job', 'Internship', 'Event', 'Training', 'Scholarship'];
@@ -19,14 +21,44 @@ const TYPE_STYLES = {
   Scholarship: { bg: '#fef9c3', text: '#a16207' },
 };
 
+// One stored entry per combination of page and filters
+const listKey = (params) => '/opportunities?' + new URLSearchParams(
+  Object.entries(params).filter(([, v]) => v !== '' && v != null).sort(([a], [b]) => (a < b ? -1 : 1))
+).toString();
+
+// Reads a list response, which is either { opportunities, total, ... } or a plain array
+const readList = (response, page) => {
+  if (Array.isArray(response)) {
+    return { list: response, pagination: { currentPage: page, totalPages: 1, total: response.length } };
+  }
+  return {
+    list: response.opportunities || response.data || [],
+    pagination: {
+      currentPage: response.currentPage || response.page || page,
+      totalPages:  response.totalPages  || 1,
+      total:       response.total       || 0,
+    },
+  };
+};
+
 const Opportunities = () => {
   const [searchParams, setSearchParams]   = useSearchParams();
-  const [opportunities, setOpportunities] = useState([]);
-  const [loading, setLoading]             = useState(false);
+
+  // Coming back to the page: start from what was loaded before, with no loading screen
+  const firstPage = parseInt(searchParams.get('page')) || 1;
+  const firstStored = useRef(getEntry(listKey({
+    page: firstPage, limit: 12,
+    keyword: searchParams.get('keyword') || '', location: searchParams.get('location') || '', type: searchParams.get('type') || '',
+  }))).current;
+  const firstList = firstStored ? readList(firstStored.data, firstPage) : null;
+
+  const [opportunities, setOpportunities] = useState(firstList?.list ?? []);
+  const [loading, setLoading]             = useState(!firstStored);
+  const [refreshing, setRefreshing]       = useState(false); // quiet background update
   const [error, setError]                 = useState('');
   const [userLocation, setUserLocation]   = useState(null);
 
-  const [pagination, setPagination] = useState({ currentPage: 1, totalPages: 1, total: 0 });
+  const [pagination, setPagination] = useState(firstList?.pagination ?? { currentPage: 1, totalPages: 1, total: 0 });
 
   const [searchKeyword,    setSearchKeyword]    = useState(searchParams.get('keyword')  || '');
   const [selectedLocation, setSelectedLocation] = useState(searchParams.get('location') || '');
@@ -36,38 +68,41 @@ const Opportunities = () => {
   const keywordRef  = useRef(searchKeyword); // latest text in the search box
   const requestId   = useRef(0);             // only the newest request may update the list
 
-  // ── Parse API response consistently ───────────────────────
+  // ── Show an API response ──────────────────────────────────
   const parseResponse = (response, page) => {
-    // handles both { opportunities: [], total, totalPages }
-    // and plain array responses
-    if (Array.isArray(response)) {
-      setOpportunities(response);
-      setPagination({ currentPage: page, totalPages: 1, total: response.length });
-    } else {
-      setOpportunities(response.opportunities || response.data || []);
-      setPagination({
-        currentPage: response.currentPage || response.page || page,
-        totalPages:  response.totalPages  || 1,
-        total:       response.total       || 0,
-      });
-    }
+    const { list, pagination: next } = readList(response, page);
+    setOpportunities(list);
+    setPagination(next);
   };
 
   // ── Fetch opportunities ───────────────────────────────────
+  // Stored results are shown at once; they are refreshed in the background when older than a minute
   const fetchOpportunities = async (page = 1, filters = {}) => {
     const id = ++requestId.current;
-    setLoading(true);
+    const params = { page, limit: 12, ...filters };
+    const key = listKey(params);
+    const stored = getEntry(key);
     setError('');
+    if (stored) {
+      parseResponse(stored.data, page);
+      setLoading(false);
+      if (isFresh(stored, STALE_MS)) { setRefreshing(false); return; }
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
-      const response = await opportunityService.getAll({ page, limit: 12, ...filters });
+      const response = await fetchQuery(key, () => opportunityService.getAll(params));
       if (id === requestId.current) parseResponse(response, page);
     } catch (err) {
       if (id !== requestId.current) return;
-      setError(err.response?.data?.message || 'Failed to fetch opportunities');
-      setOpportunities([]);
-      setPagination({ currentPage: 1, totalPages: 1, total: 0 });
+      if (!stored) {
+        setError(err.response?.data?.message || 'Failed to fetch opportunities');
+        setOpportunities([]);
+        setPagination({ currentPage: 1, totalPages: 1, total: 0 });
+      }
     } finally {
-      if (id === requestId.current) setLoading(false);
+      if (id === requestId.current) { setLoading(false); setRefreshing(false); }
     }
   };
 
@@ -85,6 +120,7 @@ const Opportunities = () => {
     const location = searchParams.get('location') || '';
     const type     = searchParams.get('type')     || '';
     const page     = parseInt(searchParams.get('page')) || 1;
+    rememberOpportunitiesSearch(searchParams.toString()); // the menu link returns here
     keywordRef.current = keyword;
     setSearchKeyword(keyword);
     setSelectedLocation(location);
@@ -145,6 +181,8 @@ const Opportunities = () => {
   };
 
   const hasActiveFilters = searchKeyword || selectedLocation || selectedType;
+
+  useScrollRestore('opportunities', !loading && opportunities.length > 0);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -264,6 +302,7 @@ const Opportunities = () => {
               {pagination.total} opportunities found
               {selectedType && ` · ${selectedType}s`}
               {selectedLocation && ` in ${selectedLocation}`}
+              {refreshing && <span className="ml-2 text-xs text-gray-400" role="status">Updating…</span>}
             </p>
           )}
 

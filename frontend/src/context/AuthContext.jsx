@@ -1,4 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { clearCache } from '../utils/queryCache';
+import { resetPageState } from '../utils/pageState';
 
 const AuthContext = createContext(null);
 
@@ -17,6 +19,8 @@ export const AuthProvider = ({ children }) => {
       fetchProfile(token);
     } else {
       setLoading(false);
+      // Wakes a sleeping server while the person types their login details
+      fetch(API.replace(/\/api$/, ''), { mode: 'no-cors' }).catch(() => {});
     }
   }, []);
 
@@ -60,14 +64,13 @@ export const AuthProvider = ({ children }) => {
       }
 
       const { token, ...userData } = data;
+      clearCache(); resetPageState(); // never show another person's stored data
       localStorage.setItem('token', token);
       localStorage.setItem('userProfile', JSON.stringify({ ...userData, _cachedAt: Date.now() }));
       setUser(userData);
       setIsAuthenticated(true);
 
-      // Fetch full profile in background (gets skills/interests)
-      fetchProfile(token);
-
+      // The login reply already holds the full profile (skills and interests too)
       return { success: true };
     } catch (err) {
       const msg = 'Network error. Is the server running?';
@@ -94,6 +97,7 @@ export const AuthProvider = ({ children }) => {
       }
 
       const { token, ...userData } = data;
+      clearCache(); resetPageState(); // never show another person's stored data
       localStorage.setItem('token', token);
       localStorage.setItem('userProfile', JSON.stringify({ ...userData, _cachedAt: Date.now() }));
       setUser(userData);
@@ -109,6 +113,8 @@ export const AuthProvider = ({ children }) => {
 
   // ── LOGOUT ────────────────────────────────────────────────
   const logout = () => {
+    clearCache();
+    resetPageState();
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     localStorage.removeItem('userProfile');

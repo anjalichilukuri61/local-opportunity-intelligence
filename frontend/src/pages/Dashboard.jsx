@@ -11,10 +11,12 @@ import {
 import bookmarkService from '../services/bookmarkService';
 import applicationService from '../services/applicationService';
 import { formatDate } from '../utils/helpers';
+import { getDashboardTab, rememberDashboardTab, useScrollRestore } from '../utils/pageState';
 
 const Dashboard = () => {
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState('overview');
+  const [activeTab, setActiveTabState] = useState(getDashboardTab);
+  const setActiveTab = (tab) => { rememberDashboardTab(tab); setActiveTabState(tab); };
 
   const { data: bookmarks,            loading: loadingSaved,        refetch: refetchSaved        } = useApi('/bookmarks');
   const { data: myApplications,       loading: loadingApplications, refetch: refetchApplications } = useApi('/applications/my-applications');
@@ -29,6 +31,8 @@ const Dashboard = () => {
 
   const { data: closingSoon, loading: loadingClosing, error: closingError, refetch: refetchClosing } =
     useApi(`/opportunities/closing-soon?tzOffset=${new Date().getTimezoneOffset()}`);
+
+  useScrollRestore('dashboard', !loadingRecommended && !loadingSaved);
 
   const handleBookmarkChange    = () => { refetchSaved(); refetchTrending(); };
   const handleApplicationChange = () => { refetchApplications(); refetchTrending(); };

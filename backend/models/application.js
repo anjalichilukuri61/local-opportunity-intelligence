@@ -22,6 +22,11 @@ const applicationSchema = new mongoose.Schema({
 
 }, { timestamps: true });
 
+// Speeds up "my applications", the already-applied check, counts and Trending
+applicationSchema.index({ user: 1, opportunity: 1 });
+applicationSchema.index({ opportunity: 1 });
+applicationSchema.index({ createdAt: 1 });
+
 module.exports =
     mongoose.models.Application ||
     mongoose.model("Application", applicationSchema);

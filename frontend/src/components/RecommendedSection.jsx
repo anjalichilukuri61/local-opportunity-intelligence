@@ -1,47 +1,69 @@
 import { useState, useEffect } from "react";
 import axios from "axios";
 import OpportunityCard from "./OpportunityCard";
+import { getEntry, isFresh, fetchQuery, STALE_MS } from "../utils/queryCache";
+
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
+
+// The same keys the Dashboard uses, so a list loaded there is reused here. The location is
+// rounded (about 1 km) so a tiny GPS difference does not count as a new place.
+const PROFILE_KEY = "/auth/profile";
+const recommendedKey = (loc) =>
+  loc?.lat && loc?.lng
+    ? `/opportunities/recommended?lat=${loc.lat.toFixed(2)}&lng=${loc.lng.toFixed(2)}&radius=1000`
+    : "/opportunities/recommended";
 
 export default function RecommendedSection({ userLocation }) {
-  const [recommendations, setRecommendations] = useState([]);
-  const [profile, setProfile]                 = useState(null);
-  const [loading, setLoading]                 = useState(true);
+  const [recommendations, setRecommendations] = useState(() => getEntry(recommendedKey(userLocation))?.data ?? []);
+  const [profile, setProfile]                 = useState(() => getEntry(PROFILE_KEY)?.data ?? null);
+  const [loading, setLoading]                 = useState(() => !getEntry(recommendedKey(userLocation)));
 
   useEffect(() => {
     const token = localStorage.getItem("token");
     if (!token) { setLoading(false); return; }
 
+    const recKey = recommendedKey(userLocation);
+    const recStored = getEntry(recKey);
+    const profileStored = getEntry(PROFILE_KEY);
+    if (recStored) { setRecommendations(recStored.data); setLoading(false); }
+    if (profileStored) setProfile(profileStored.data);
+    if (isFresh(recStored, STALE_MS) && isFresh(profileStored, STALE_MS)) return; // nothing to fetch
+
+    let cancelled = false; // a newer request (for example after GPS) replaces this one
+
     const fetchData = async () => {
       try {
         const headers = { Authorization: `Bearer ${token}` };
-
-        const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
-        // Always fetch profile
-        const profileRes = await axios.get(`${API_URL}/api/auth/profile`, { headers });
-        setProfile(profileRes.data);
 
         // Build params — add 1000km radius if we have GPS coords
         const params = {};
         if (userLocation?.lat && userLocation?.lng) {
           params.lat    = userLocation.lat;
           params.lng    = userLocation.lng;
-          params.radius = 1000; // 100km
+          params.radius = 1000;
         }
 
-        const recRes = await axios.get(`${API_URL}/api/opportunities/recommended`, {
-          headers,
-          params,
-        });
+        const [profileData, recData] = await Promise.all([
+          isFresh(profileStored, STALE_MS)
+            ? profileStored.data
+            : fetchQuery(PROFILE_KEY, () => axios.get(`${API_URL}/api/auth/profile`, { headers }).then((res) => res.data)),
+          isFresh(recStored, STALE_MS)
+            ? recStored.data
+            : fetchQuery(recKey, () => axios.get(`${API_URL}/api/opportunities/recommended`, { headers, params }).then((res) => res.data)),
+        ]);
 
-        setRecommendations(recRes.data || []);
+        if (cancelled) return;
+        setProfile(profileData);
+        setRecommendations(recData || []);
       } catch (err) {
         console.error("Recommendation error:", err.message);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchData();
+    return () => { cancelled = true; };
   }, [userLocation]); // re-fetch when GPS location becomes available
 
   // Don't show section if no profile interests/skills set AND no location

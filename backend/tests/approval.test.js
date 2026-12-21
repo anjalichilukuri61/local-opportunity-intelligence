@@ -325,3 +325,34 @@ test("the setup script creates only the first admin", async () => {
   assert.ok(!created.stdout.includes("first-admin-password"));
   assert.strictEqual((await login("first@test.local", "first-admin-password")).status, 200);
 });
+
+test("the batch import saves each link once, skips handled ones, and keeps the order stable", async () => {
+  const post = (n, extra = {}) => ({
+    ...details({ title: `Batch ${n}` }), deadline: new Date(inDays(6)),
+    sourceUrl: `https://batch.test/job/${n}`, source: "remotive", ...extra,
+  });
+  // A person already handled /job/2 (the import links it with different tracking)
+  await Opportunity.create({ ...details({ title: "Handled by admin" }), sourceUrl: "https://batch.test/job/2", source: "manual", reviewedBy: admin._id });
+
+  await saveOpportunities([
+    post(1), post(1, { title: "Batch 1 (newer copy)" }), // same link twice: the later one wins
+    post(2, { sourceUrl: "https://www.batch.test/job/2?utm_source=feed" }), // handled: left alone
+    post(3), { ...post(4), sourceUrl: undefined }, // no link: skipped
+  ]);
+  const saved = await Opportunity.find({ sourceUrl: /batch\.test/ }).sort({ sourceUrl: 1 });
+  assert.deepStrictEqual(saved.map((o) => o.title), ["Batch 1 (newer copy)", "Handled by admin", "Batch 3"]);
+  assert.ok(saved.every((o) => o.status === "APPROVED"));
+  assert.strictEqual(saved[0].urlKey, "batch.test/job/1");
+
+  await saveOpportunities([post(1)]); // a second run updates, never duplicates
+  assert.strictEqual(await Opportunity.countDocuments({ sourceUrl: "https://batch.test/job/1" }), 1);
+
+  // Many jobs saved within the same millisecond still page without repeats or gaps
+  await saveOpportunities(Array.from({ length: 25 }, (_, i) => post(100 + i)));
+  const seen = new Set();
+  for (let page = 1; page <= 5; page += 1) {
+    const { body } = await api("GET", `/api/opportunities?keyword=Batch&limit=6&page=${page}`, user);
+    body.opportunities.forEach((o) => seen.add(o._id));
+  }
+  assert.strictEqual(seen.size, 27);
+});

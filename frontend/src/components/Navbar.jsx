@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { getOpportunitiesLink } from '../utils/pageState';
 import {
   Menu, X, Home, Briefcase, User,
   LogOut, Search, Bell, PlusCircle
@@ -77,7 +78,7 @@ const Navbar = () => {
               {navigation.map(({ name, href, icon: Icon }) => (
                 <Link
                   key={name}
-                  to={href}
+                  to={href === '/opportunities' ? getOpportunitiesLink() : href}
                   className={`inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium ${
                     isActive(href)
                       ? 'border-primary-500 text-gray-900'
@@ -255,7 +256,7 @@ const Navbar = () => {
             {navigation.map(({ name, href, icon: Icon }) => (
               <Link
                 key={name}
-                to={href}
+                to={href === '/opportunities' ? getOpportunitiesLink() : href}
                 onClick={() => setIsMobileMenuOpen(false)}
                 className={`block pl-3 pr-4 py-2 border-l-4 text-base font-medium ${
                   isActive(href)

@@ -66,6 +66,8 @@ const opportunitySchema = new mongoose.Schema(
   }
 );
 opportunitySchema.index({ coordinates: "2dsphere" });
+opportunitySchema.index({ createdAt: -1, _id: -1 }); // newest first, used by every list
+opportunitySchema.index({ deadline: 1 });   // Closing Soon and Trending
 
 opportunitySchema.pre("validate", function () {
   if (this.isModified("sourceUrl")) this.urlKey = urlKey(this.sourceUrl);

@@ -55,12 +55,10 @@ exports.getOpportunities = async (req, res) => {
 
     const query = filters.length ? { ...PUBLIC, $and: filters } : { ...PUBLIC };
 
-    const opportunities = await Opportunity.find(query)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
-
-    const total = await Opportunity.countDocuments(query);
+    const [opportunities, total] = await Promise.all([
+      Opportunity.find(query).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit),
+      Opportunity.countDocuments(query),
+    ]);
 
     res.json({
       total,
@@ -85,12 +83,10 @@ exports.getOpportunitiesByLocation = async (req, res) => {
       location: { $regex: req.params.location || req.query.location, $options: "i" },
     };
 
-    const opportunities = await Opportunity.find(query)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
-
-    const total = await Opportunity.countDocuments(query);
+    const [opportunities, total] = await Promise.all([
+      Opportunity.find(query).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit),
+      Opportunity.countDocuments(query),
+    ]);
 
     res.json({ total, page, totalPages: Math.ceil(total / limit), opportunities });
   } catch (error) {
@@ -114,12 +110,10 @@ exports.getOpportunitiesByType = async (req, res) => {
       ],
     };
 
-    const opportunities = await Opportunity.find(query)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
-
-    const total = await Opportunity.countDocuments(query);
+    const [opportunities, total] = await Promise.all([
+      Opportunity.find(query).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit),
+      Opportunity.countDocuments(query),
+    ]);
 
     res.json({ total, page, totalPages: Math.ceil(total / limit), opportunities });
   } catch (error) {
@@ -145,12 +139,10 @@ exports.searchOpportunities = async (req, res) => {
       ],
     };
 
-    const opportunities = await Opportunity.find(query)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
-
-    const total = await Opportunity.countDocuments(query);
+    const [opportunities, total] = await Promise.all([
+      Opportunity.find(query).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit),
+      Opportunity.countDocuments(query),
+    ]);
 
     res.json({ total, page, totalPages: Math.ceil(total / limit), opportunities });
   } catch (error) {
@@ -262,19 +254,23 @@ exports.getTrendingOpportunities = async (req, res) => {
       scores.set(String(_id), entry);
     });
 
-    // Only opportunities with activity, and only those not yet expired
+    // Only opportunities with activity, and only those not yet expired.
+    // Just their ids are read here; the full records are loaded for the winners only.
     const active = await Opportunity.find({
       ...PUBLIC,
       _id: { $in: [...scores.keys()] },
       deadline: { $gte: now },
-    });
+    }).select("_id").lean();
 
     // Highest score first; ties go to the most recent activity
     const rank = (opp) => scores.get(String(opp._id));
     active.sort((a, b) => rank(b).score - rank(a).score || rank(b).latest - rank(a).latest);
 
     const topN = Math.min(parseInt(req.query.limit) || TRENDING_LIMIT, TRENDING_LIMIT);
-    res.json(active.slice(0, topN));
+    const top = active.slice(0, topN);
+    const records = await Opportunity.find({ _id: { $in: top.map((opp) => opp._id) } });
+    const byId = new Map(records.map((opp) => [String(opp._id), opp]));
+    res.json(top.map((opp) => byId.get(String(opp._id))).filter(Boolean));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -302,7 +298,7 @@ exports.getClosingSoonOpportunities = async (req, res) => {
         $lt:  startOfDay(today + CLOSING_SOON_DAYS + 1),
       },
     })
-      .sort({ deadline: 1 })
+      .sort({ deadline: 1, _id: 1 })
       .lean();
 
     res.json(opportunities.map((opp) => ({ ...opp, daysLeft: dayNumber(opp.deadline) - today })));
@@ -363,7 +359,7 @@ exports.getRecommendedOpportunities = async (req, res) => {
     }
 
     let opportunities = locationFilters.length
-      ? await Opportunity.find({ ...PUBLIC, $or: locationFilters }).sort({ createdAt: -1 }).limit(50)
+      ? await Opportunity.find({ ...PUBLIC, $or: locationFilters }).sort({ createdAt: -1, _id: -1 }).limit(50)
       : [];
 
     // Nothing for this location: recommend by interests instead
@@ -381,23 +377,32 @@ exports.getRecommendedOpportunities = async (req, res) => {
 
     if (opportunities.length === 0) {
       opportunities = await Opportunity.find(query)
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .limit(50);
     }
 
     // Fallback: if no results, return recent opportunities
     if (opportunities.length === 0) {
       opportunities = await Opportunity.find(PUBLIC)
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .limit(20);
+    }
+
+    // Applications and saves per opportunity, counted once for the whole list
+    const popularity = new Map();
+    const ids = opportunities.map((opp) => opp._id);
+    for (const Model of [Application, Bookmark]) {
+      const counts = await Model.aggregate([
+        { $match: { opportunity: { $in: ids } } },
+        { $group: { _id: "$opportunity", count: { $sum: 1 } } },
+      ]);
+      counts.forEach(({ _id, count }) => popularity.set(String(_id), (popularity.get(String(_id)) || 0) + count));
     }
 
     // Score each opportunity
     const scored = await Promise.all(
       opportunities.map(async (opp) => {
-        const appCount = await Application.countDocuments({ opportunity: opp._id });
-        const bkmCount = await Bookmark.countDocuments({ opportunity: opp._id });
-        let score = appCount + bkmCount;
+        let score = popularity.get(String(opp._id)) || 0;
 
         // +10 if preferred location matches
         const inCity = !!cityMatch && cityMatch.test(opp.location || "");

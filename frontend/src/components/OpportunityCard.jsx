@@ -5,6 +5,10 @@ import { calculateMatchScore, getScoreColor } from '../utils/matchScore';
 import { getCachedProfile } from '../hooks/useProfile';
 import bookmarkService from '../services/bookmarkService';
 import applicationService from '../services/applicationService';
+import { invalidate } from '../utils/queryCache';
+
+// What a save or an application changes in other lists
+const refreshRelated = () => invalidate('/bookmarks', '/applications', '/opportunities/trending', '/opportunities/recommended');
 
 const OpportunityCard = ({ opportunity, onBookmarkChange, onApplicationChange }) => {
   const [isBookmarked, setIsBookmarked] = useState(opportunity.isBookmarked || false);
@@ -77,6 +81,7 @@ const OpportunityCard = ({ opportunity, onBookmarkChange, onApplicationChange })
         await bookmarkService.addBookmark(opportunity._id);
         setIsBookmarked(true);
       }
+      refreshRelated();
       onBookmarkChange?.(opportunity._id, !isBookmarked);
     } catch {}
     finally { setLoading(false); }
@@ -89,6 +94,7 @@ const OpportunityCard = ({ opportunity, onBookmarkChange, onApplicationChange })
     try {
       await applicationService.apply(opportunity._id);
       setIsApplied(true);
+      refreshRelated();
       onApplicationChange?.(opportunity._id, true);
     } catch {}
     finally { setLoading(false); }
@@ -178,4 +184,5 @@ const OpportunityCard = ({ opportunity, onBookmarkChange, onApplicationChange })
   );
 };
 
-export default OpportunityCard;
+// Cards only redraw when their own opportunity changes (not on every keystroke in the search box)
+export default React.memo(OpportunityCard);

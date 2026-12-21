@@ -59,6 +59,8 @@ async function runFetch() {
   }
 }
 
-runFetch();
+// A server that has just woken up should answer people first, then fetch
+const STARTUP_DELAY_MS = 60 * 1000;
+setTimeout(runFetch, STARTUP_DELAY_MS);
 cron.schedule("0 6 * * *", runFetch);
 module.exports = { runFetch };
